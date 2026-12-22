@@ -33,7 +33,10 @@ Copy-Item -Path (Join-Path $BuildAppDir "*") -Destination $StageAppDir -Recurse 
 Get-ChildItem -Path $StageAppDir -Recurse -Force -Include "__pycache__",".pytest_cache","*.pyc","*.log" |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-# Include documentation and third-party license notices in the release folder
+# Include documentation, license, and third-party license notices in the release folder
+Copy-Item (Join-Path $ProjectRoot "LICENSE") (Join-Path $StageAppDir "LICENSE") -Force
+Copy-Item (Join-Path $ProjectRoot "NOTICE") (Join-Path $StageAppDir "NOTICE") -Force
+Copy-Item (Join-Path $ProjectRoot "COMMERCIAL-LICENSE.md") (Join-Path $StageAppDir "COMMERCIAL-LICENSE.md") -Force
 Copy-Item (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") (Join-Path $StageAppDir "THIRD_PARTY_NOTICES.md") -Force
 Copy-Item (Join-Path $ProjectRoot "docs\USER_MANUAL.md") (Join-Path $StageAppDir "USER_MANUAL.md") -Force
 
@@ -52,9 +55,10 @@ Settings & Logs
 - Stored locally under %LOCALAPPDATA%\Luma\config.json and %LOCALAPPDATA%\Luma\logs\luma.log
 - No webcam frames are saved or uploaded.
 
-Documentation
+Documentation & Licensing
 - See USER_MANUAL.md in this folder for full usage, troubleshooting, and uninstall instructions.
-- See THIRD_PARTY_NOTICES.md for bundled library licenses (PySide6 LGPL-3.0, MediaPipe/OpenCV Apache-2.0, NumPy BSD-3-Clause).
+- Luma is source-available under the PolyForm Noncommercial License 1.0.0 (see LICENSE and NOTICE). Commercial use requires separate permission (see COMMERCIAL-LICENSE.md).
+- See THIRD_PARTY_NOTICES.md for bundled library and model asset licenses (PySide6 LGPL-3.0, MediaPipe/OpenCV Apache-2.0, NumPy BSD-3-Clause, Matplotlib PSF-based, etc.).
 "@
 [System.IO.File]::WriteAllText((Join-Path $StageAppDir "README.txt"), $QuickStart, (New-Object System.Text.UTF8Encoding $false))
 

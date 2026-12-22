@@ -37,6 +37,10 @@ Luma v1.0.0 is a lightweight, 100% local Windows desktop application that monito
 - Standalone `Luma.exe` is currently unsigned (Windows SmartScreen may display a standard unknown-publisher prompt on first launch).
 - Framing or overlay behavior over exclusive fullscreen DirectX/Vulkan games is restricted by Windows DWM.
 
+## License
+
+Luma is **source-available** under the **PolyForm Noncommercial License 1.0.0** (`LICENSE`). Personal and noncommercial use, modification, and redistribution are permitted under the license terms. Commercial use requires separate permission (`COMMERCIAL-LICENSE.md`). Bundled third-party components and model assets remain under their own respective licenses (`THIRD_PARTY_NOTICES.md`).
+
 ## Asset Checksum (SHA-256)
 
 ```text

@@ -24,3 +24,7 @@ Thank you for your interest in improving Luma!
 ## Reporting Bugs & Suggesting Features
 
 Please use the GitHub issue templates for bug reports and feature requests, including Windows version, camera behavior, and relevant excerpts from `%LOCALAPPDATA%\Luma\logs\luma.log` (after checking that nothing private is included).
+
+## Licensing
+
+Luma is source-available under the **PolyForm Noncommercial License 1.0.0** ([`LICENSE`](LICENSE)). Commercial use requires separate permission ([`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md)). By contributing, you agree that your contributions may be distributed under the same license terms.

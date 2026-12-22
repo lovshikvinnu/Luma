@@ -72,3 +72,13 @@ pip install -r requirements.txt
 - [Privacy Policy](docs/PRIVACY.md) — Local processing guarantees and `%LOCALAPPDATA%\Luma` storage details
 - [Development Guide](docs/DEVELOPMENT.md) — Architecture, testing, and PyInstaller packaging
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+
+## License
+
+Luma is **source-available** under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (copyright © 2026 Lovshik Vinnu; see [`NOTICE`](NOTICE)).
+
+- **Permitted:** Personal and other noncommercial use, modification, and redistribution of original or modified versions under the license terms.
+- **Restricted:** Commercial use is **not** permitted without separate written permission from the copyright holder (see [`COMMERCIAL-LICENSE.md`](COMMERCIAL-LICENSE.md)).
+- **Note:** PolyForm Noncommercial 1.0.0 is a source-available license, not an OSI-approved open-source license.
+
+Third-party libraries and model assets bundled with Luma remain under their own respective licenses—see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
