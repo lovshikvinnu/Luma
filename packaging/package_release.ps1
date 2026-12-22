@@ -40,6 +40,17 @@ Copy-Item (Join-Path $ProjectRoot "COMMERCIAL-LICENSE.md") (Join-Path $StageAppD
 Copy-Item (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") (Join-Path $StageAppDir "THIRD_PARTY_NOTICES.md") -Force
 Copy-Item (Join-Path $ProjectRoot "docs\USER_MANUAL.md") (Join-Path $StageAppDir "USER_MANUAL.md") -Force
 
+# Collect complete third-party license texts into licenses\
+$PythonExe = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $PythonExe)) {
+    $PythonExe = "python"
+}
+$StageLicensesDir = Join-Path $StageAppDir "licenses"
+& $PythonExe (Join-Path $PSScriptRoot "collect_licenses.py") $StageLicensesDir
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to collect third-party license files."
+}
+
 $QuickStart = @"
 Luma $Version — Standalone Windows Release
 ==========================================
@@ -58,7 +69,7 @@ Settings & Logs
 Documentation & Licensing
 - See USER_MANUAL.md in this folder for full usage, troubleshooting, and uninstall instructions.
 - Luma is source-available under the PolyForm Noncommercial License 1.0.0 (see LICENSE and NOTICE). Commercial use requires separate permission (see COMMERCIAL-LICENSE.md).
-- See THIRD_PARTY_NOTICES.md for bundled library and model asset licenses (PySide6 LGPL-3.0, MediaPipe/OpenCV Apache-2.0, NumPy BSD-3-Clause, Matplotlib PSF-based, etc.).
+- See THIRD_PARTY_NOTICES.md and the licenses\ directory (including LGPL-3.0.txt, GPL-3.0.txt, Apache-2.0.txt, PYSIDE6-QT-LGPL-NOTICE.txt, and per-package license texts) for bundled third-party licenses.
 "@
 [System.IO.File]::WriteAllText((Join-Path $StageAppDir "README.txt"), $QuickStart, (New-Object System.Text.UTF8Encoding $false))
 

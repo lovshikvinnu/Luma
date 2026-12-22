@@ -44,5 +44,5 @@ Luma is **source-available** under the **PolyForm Noncommercial License 1.0.0** 
 ## Asset Checksum (SHA-256)
 
 ```text
-574a06c39f311d67d8d562e4b005b0eee182802b8f8269  Luma-v1.0.0-win64.zip
+36e983c4824127b373d7410a76b72c59db40af95141b6555a078a2e69ca3455d  Luma-v1.0.0-win64.zip
 ```
