@@ -230,6 +230,10 @@ class SettingsDialog(QDialog):
         self._reminder_notif_cb.setChecked(prefs.reminder_notification_enabled)
         root.addWidget(self._reminder_notif_cb)
 
+        self._screen_break_cb = QCheckBox("Enable 20-minute screen-break reminder")
+        self._screen_break_cb.setChecked(prefs.screen_break_reminder_enabled)
+        root.addWidget(self._screen_break_cb)
+
         self._widget_enabled_cb = QCheckBox("Enable permanent floating widget (optional)")
         self._widget_enabled_cb.setChecked(prefs.floating_widget_enabled)
         root.addWidget(self._widget_enabled_cb)
@@ -305,6 +309,7 @@ class SettingsDialog(QDialog):
             self._config.preferences,
             notification_method="reminder_notification",
             reminder_notification_enabled=self._reminder_notif_cb.isChecked(),
+            screen_break_reminder_enabled=self._screen_break_cb.isChecked(),
             floating_widget_enabled=widget_enabled,
             floating_widget_visible=widget_visible,
             start_monitoring_on_launch=self._autostart_cb.isChecked(),

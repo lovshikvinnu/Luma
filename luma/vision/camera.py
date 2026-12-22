@@ -66,6 +66,7 @@ class CameraCapture:
                     capture.release()
                     continue
 
+                capture.set(cv2.CAP_PROP_BUFFERSIZE, 1.0)
                 capture.set(cv2.CAP_PROP_FRAME_WIDTH, float(self._config.width))
                 capture.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self._config.height))
                 capture.set(cv2.CAP_PROP_FPS, float(self._config.fps))

@@ -30,6 +30,7 @@ build/
 dist/
 *.egg-info/
 *.spec
+!packaging/luma.spec
 
 # Local logs and generated graph caches
 *.log

@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._config = config
         self._allow_close = False
+        self._has_been_shown = False
         self._hide_to_tray_enabled = config.preferences.minimize_to_tray_on_close
 
         self.setWindowTitle("Luma — Blink Monitor")
@@ -293,11 +294,15 @@ class MainWindow(QMainWindow):
         widget.style().polish(widget)
 
     def _set_monitoring_badge(self, status: MonitoringStatus) -> None:
+        if self._status_badge.property("state") == status.value:
+            return
         self._status_badge.setText(_STATUS_LABELS[status])
         self._status_badge.setProperty("state", status.value)
         self._repolish(self._status_badge)
 
     def _set_camera_status(self, status: CameraStatus) -> None:
+        if self._camera_dot.property("state") == status.value:
+            return
         self._camera_status_label.setText(_CAMERA_LABELS[status])
         self._camera_dot.setProperty("state", status.value)
         self._repolish(self._camera_dot)
@@ -331,11 +336,21 @@ class MainWindow(QMainWindow):
         self._set_monitoring_badge(snapshot.monitoring_status)
         self._set_camera_status(snapshot.camera_status)
 
-        elided_msg = self._status_message_label.fontMetrics().elidedText(
-            snapshot.status_message, Qt.TextElideMode.ElideRight, 340
-        )
-        self._status_message_label.setText(elided_msg)
-        self._status_message_label.setToolTip(snapshot.status_message)
+        if (
+            self._has_been_shown
+            and not self.is_preview_active()
+            and snapshot.reminder_event is None
+            and snapshot.monitoring_status
+            not in (MonitoringStatus.ERROR, MonitoringStatus.IDLE, MonitoringStatus.STARTING)
+        ):
+            return
+
+        if self._status_message_label.toolTip() != snapshot.status_message:
+            elided_msg = self._status_message_label.fontMetrics().elidedText(
+                snapshot.status_message, Qt.TextElideMode.ElideRight, 340
+            )
+            self._status_message_label.setText(elided_msg)
+            self._status_message_label.setToolTip(snapshot.status_message)
 
         self._blink_count_value.setText(str(snapshot.total_blinks))
         self._time_since_value.setText(f"{snapshot.time_since_last_blink_s:.1f} s")
@@ -402,6 +417,7 @@ class MainWindow(QMainWindow):
         return self.isVisible() and not self.isMinimized()
 
     def showEvent(self, event: QShowEvent) -> None:
+        self._has_been_shown = True
         super().showEvent(event)
         self.preview_visibility_changed.emit(not self.isMinimized())
 

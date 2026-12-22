@@ -31,7 +31,10 @@ logger = logging.getLogger(__name__)
 _MAX_CONSECUTIVE_READ_FAILURES = 30
 _READ_RETRY_SLEEP_S = 0.02
 _EYE_OVERLAY_COLOR_BGR = (94, 197, 34)  # Soft emerald green
-_UI_EMIT_MIN_INTERVAL_S = 0.033  # ~30 Hz max UI snapshot emission
+_PREVIEW_EMIT_INTERVAL_S = 1.0 / 15.0  # ~15 Hz preview when dashboard is visible
+_BACKGROUND_SNAPSHOT_INTERVAL_S = 0.5  # 2 Hz routine snapshot rate when preview is hidden
+_BLOCKING_READ_THRESHOLD_S = 0.005
+_HARDWARE_JITTER_FACTOR = 0.90
 
 
 def _draw_eye_landmarks(
@@ -40,15 +43,28 @@ def _draw_eye_landmarks(
 ) -> None:
     """Draw subtle 2D landmark dots over both eyes on the preview frame."""
     for x, y in landmarks.all_points:
-        cv2.circle(frame, (int(round(x)), int(round(y))), 2, _EYE_OVERLAY_COLOR_BGR, -1, cv2.LINE_AA)
+        cv2.circle(
+            frame,
+            (int(round(x)), int(round(y))),
+            2,
+            _EYE_OVERLAY_COLOR_BGR,
+            -1,
+            cv2.LINE_AA,
+        )
 
 
 def _bgr_to_qimage(frame: np.ndarray[Any, np.dtype[np.uint8]]) -> QImage:
-    """Convert a BGR OpenCV frame to a detached RGB QImage for safe cross-thread delivery."""
-    rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-    height, width, channels = rgb.shape
-    bytes_per_line = channels * width
-    return QImage(rgb.data, width, height, bytes_per_line, QImage.Format.Format_RGB888).copy()
+    """Convert a BGR OpenCV frame to a detached QImage without an intermediate RGB copy."""
+    contiguous = frame if frame.flags["C_CONTIGUOUS"] else np.ascontiguousarray(frame)
+    height, width = contiguous.shape[:2]
+    bytes_per_line = int(contiguous.strides[0])
+    return QImage(
+        contiguous.data,
+        width,
+        height,
+        bytes_per_line,
+        QImage.Format.Format_BGR888,
+    ).copy()
 
 
 class MonitoringWorker(QThread):
@@ -70,6 +86,20 @@ class MonitoringWorker(QThread):
         self._detector = BlinkDetector(config.blink_detection)
         self._state = BlinkStateTracker()
         self._reminder = ReminderEngine(config.reminder)
+
+        self._active_inference_interval_s = (
+            1.0 / config.face_detection.active_inference_fps
+        )
+        self._no_face_inference_interval_s = (
+            1.0 / config.face_detection.no_face_inference_fps
+        )
+
+        # Lightweight runtime telemetry for diagnostics and benchmarking
+        self.capture_count: int = 0
+        self.inference_count: int = 0
+        self.dropped_frames_count: int = 0
+        self.capture_fps: float = 0.0
+        self.inference_fps: float = 0.0
 
     def set_preview_enabled(self, enabled: bool) -> None:
         """Enable or pause QImage preview emission without interrupting monitoring."""
@@ -123,6 +153,11 @@ class MonitoringWorker(QThread):
         self._detector.reset()
         self._state.reset()
         self._reminder.reset()
+        self.capture_count = 0
+        self.inference_count = 0
+        self.dropped_frames_count = 0
+        self.capture_fps = 0.0
+        self.inference_fps = 0.0
 
         self._emit_snapshot(
             monitoring_status=MonitoringStatus.STARTING,
@@ -178,17 +213,25 @@ class MonitoringWorker(QThread):
             return
 
         consecutive_failures = 0
-        last_emit_ts = 0.0
+        loop_start_ts = time.monotonic()
+        next_inference_ts: float | None = None
+        last_preview_ts = 0.0
+        last_snapshot_ts = 0.0
+        last_emitted_status: MonitoringStatus | None = None
+        face_present = True  # Start at normal active rate to find initial face quickly
 
         try:
             while not self._stop_event.is_set():
+                read_started = time.monotonic()
                 frame = self._camera.read()
-                now = time.monotonic()
+                capture_ts = time.monotonic()
+                read_elapsed = capture_ts - read_started
 
                 if frame is None:
                     consecutive_failures += 1
                     self._detector.reset()
-                    self._state.update(now, face_detected=False)
+                    self._state.update(capture_ts, face_detected=False)
+                    face_present = False
                     if consecutive_failures >= _MAX_CONSECUTIVE_READ_FAILURES:
                         logger.error("Webcam stopped providing frames; stopping worker.")
                         self._emit_snapshot(
@@ -205,9 +248,51 @@ class MonitoringWorker(QThread):
                     continue
 
                 consecutive_failures = 0
+                self.capture_count += 1
+                total_elapsed = capture_ts - loop_start_ts
+                if total_elapsed > 0.0:
+                    self.capture_fps = self.capture_count / total_elapsed
+
+                # Adaptive deadline-paced inference throttling: drop stale frames rather than queuing
+                target_interval = (
+                    self._active_inference_interval_s
+                    if face_present
+                    else self._no_face_inference_interval_s
+                )
+                jitter_grace = (
+                    target_interval * 0.08
+                    if read_elapsed >= _BLOCKING_READ_THRESHOLD_S
+                    else 0.0
+                )
+
+                if next_inference_ts is not None and capture_ts < (next_inference_ts - jitter_grace):
+                    self.dropped_frames_count += 1
+                    if (
+                        self._preview_enabled.is_set()
+                        and (capture_ts - last_preview_ts) >= _PREVIEW_EMIT_INTERVAL_S
+                    ):
+                        last_preview_ts = capture_ts
+                        self.frame_ready.emit(_bgr_to_qimage(frame))
+                    # Avoid busy-waiting on non-blocking synthetic cameras
+                    if read_elapsed < 0.002:
+                        remaining = next_inference_ts - capture_ts
+                        self._stop_event.wait(min(0.015, max(0.001, remaining)))
+                    continue
+
+                if next_inference_ts is None:
+                    next_inference_ts = capture_ts + target_interval
+                else:
+                    # Advance by one interval without burst-catching-up across skipped slots
+                    next_inference_ts += target_interval
+                    if next_inference_ts <= capture_ts:
+                        next_inference_ts = capture_ts + target_interval
+
+                self.inference_count += 1
+                if total_elapsed > 0.0:
+                    self.inference_fps = self.inference_count / total_elapsed
 
                 try:
-                    eye_landmarks = self._landmarker.detect_eyes(frame, now)
+                    eye_landmarks = self._landmarker.detect_eyes(frame, capture_ts)
                 except Exception:
                     logger.exception("Face landmark detection failed on frame")
                     eye_landmarks = None
@@ -225,39 +310,52 @@ class MonitoringWorker(QThread):
                         logger.debug("Skipping frame with degenerate eye geometry")
                         face_detected = False
 
+                face_present = face_detected
+
                 if face_detected and avg_ear is not None:
-                    blink_event = self._detector.update(avg_ear, now)
+                    blink_event = self._detector.update(avg_ear, capture_ts)
                     if blink_event is not None:
                         self.blink_detected.emit(blink_event)
-                    elapsed_s = self._state.update(now, face_detected=True, blink_event=blink_event)
+                    elapsed_s = self._state.update(
+                        capture_ts, face_detected=True, blink_event=blink_event
+                    )
                     with self._reminder_lock:
                         reminder_event = self._reminder.evaluate(
-                            now, face_detected=True, elapsed_without_blink_s=elapsed_s
+                            capture_ts,
+                            face_detected=True,
+                            elapsed_without_blink_s=elapsed_s,
                         )
-                    if (
-                        self._preview_enabled.is_set()
-                        and self._config.ui.draw_eye_landmarks
-                        and eye_landmarks is not None
-                    ):
-                        _draw_eye_landmarks(frame, eye_landmarks)
                     mon_status = MonitoringStatus.MONITORING
                     status_msg = "Monitoring active — tracking both eyes locally."
                 else:
                     self._detector.reset()
-                    self._state.update(now, face_detected=False)
+                    self._state.update(capture_ts, face_detected=False)
                     reminder_event = None
                     mon_status = MonitoringStatus.FACE_NOT_DETECTED
                     status_msg = "No face detected — timer paused."
 
-                should_emit = (
-                    reminder_event is not None
-                    or blink_event is not None
-                    or (now - last_emit_ts) >= _UI_EMIT_MIN_INTERVAL_S
+                preview_on = self._preview_enabled.is_set()
+                if preview_on and (capture_ts - last_preview_ts) >= _PREVIEW_EMIT_INTERVAL_S:
+                    last_preview_ts = capture_ts
+                    if self._config.ui.draw_eye_landmarks and eye_landmarks is not None:
+                        _draw_eye_landmarks(frame, eye_landmarks)
+                    self.frame_ready.emit(_bgr_to_qimage(frame))
+
+                snapshot_interval = (
+                    _PREVIEW_EMIT_INTERVAL_S
+                    if preview_on
+                    else _BACKGROUND_SNAPSHOT_INTERVAL_S
                 )
-                if should_emit:
-                    last_emit_ts = now
-                    if self._preview_enabled.is_set():
-                        self.frame_ready.emit(_bgr_to_qimage(frame))
+                status_changed = mon_status is not last_emitted_status
+                should_emit_snapshot = (
+                    status_changed
+                    or reminder_event is not None
+                    or blink_event is not None
+                    or (capture_ts - last_snapshot_ts) >= snapshot_interval
+                )
+                if should_emit_snapshot:
+                    last_snapshot_ts = capture_ts
+                    last_emitted_status = mon_status
                     self._emit_snapshot(
                         monitoring_status=mon_status,
                         camera_status=CameraStatus.ACTIVE,
