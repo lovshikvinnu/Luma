@@ -9,6 +9,7 @@ import com.lovshikvinnu.luma.domain.model.BatterySaverPolicy
 import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
+import com.lovshikvinnu.luma.domain.reminder.ReminderUiState
 import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +22,7 @@ class LumaViewModel(
     private val settingsRepository: SettingsRepository,
     private val monitoringController: MonitoringController,
     val visionSnapshot: StateFlow<VisionSnapshot>,
+    val reminderState: StateFlow<ReminderUiState>,
 ) : ViewModel() {
 
     val settings: StateFlow<LumaSettings> = settingsRepository.settings.stateIn(
@@ -69,6 +71,7 @@ class LumaViewModel(
         private val settingsRepository: SettingsRepository,
         private val monitoringController: MonitoringController,
         private val visionSnapshot: StateFlow<VisionSnapshot>,
+        private val reminderState: StateFlow<ReminderUiState>,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -76,6 +79,7 @@ class LumaViewModel(
                 settingsRepository = settingsRepository,
                 monitoringController = monitoringController,
                 visionSnapshot = visionSnapshot,
+                reminderState = reminderState,
             ) as T
         }
     }

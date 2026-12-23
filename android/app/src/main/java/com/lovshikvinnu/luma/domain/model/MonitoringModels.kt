@@ -31,6 +31,7 @@ data class LumaSettings(
     val monitoringMode: MonitoringMode = MonitoringMode.MANUAL,
     val batterySaverPolicy: BatterySaverPolicy = BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
     val userExplicitlyStopped: Boolean = false,
+    val screenBreakAccumulatedS: Double = 0.0,
 )
 
 data class MonitoringInputs(

@@ -14,6 +14,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.lovshikvinnu.luma.MainActivity
 import com.lovshikvinnu.luma.R
+import com.lovshikvinnu.luma.domain.reminder.ReminderEvent
+import com.lovshikvinnu.luma.domain.reminder.ReminderNotifier
+import com.lovshikvinnu.luma.domain.reminder.ScreenBreakEvent
 import com.lovshikvinnu.luma.platform.service.MonitoringForegroundService
 
 interface ResumeFallbackNotifier {
@@ -21,7 +24,7 @@ interface ResumeFallbackNotifier {
     fun cancelTapToResume()
 }
 
-class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier {
+class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, ReminderNotifier {
 
     private val appContext = context.applicationContext
     private val notificationManager =
@@ -49,21 +52,35 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier {
             enableVibration(false)
         }
 
-        notificationManager.createNotificationChannel(statusChannel)
-        notificationManager.createNotificationChannel(alertsChannel)
+        val blinkChannel = NotificationChannel(
+            CHANNEL_BLINK_REMINDERS,
+            "Blink reminders",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Gentle reminders when no blink has been detected."
+            setSound(null, null)
+            enableVibration(false)
+        }
+
+        val breakChannel = NotificationChannel(
+            CHANNEL_SCREEN_BREAK_REMINDERS,
+            "Screen-break reminders",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "20-minute active screen-time break reminders."
+            setSound(null, null)
+            enableVibration(false)
+        }
+
+        notificationManager.createNotificationChannels(
+            listOf(statusChannel, alertsChannel, blinkChannel, breakChannel),
+        )
     }
 
     fun buildOngoingMonitoringNotification(): Notification {
         ensureChannels()
 
-        val openAppIntent = PendingIntent.getActivity(
-            appContext,
-            REQUEST_OPEN_APP,
-            Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val openAppIntent = createOpenAppPendingIntent(REQUEST_OPEN_APP)
 
         val stopIntent = PendingIntent.getService(
             appContext,
@@ -91,16 +108,7 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier {
         if (!canPostNotifications()) return
         ensureChannels()
 
-        val openAppIntent = PendingIntent.getActivity(
-            appContext,
-            REQUEST_TAP_TO_RESUME,
-            Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val openAppIntent = createOpenAppPendingIntent(REQUEST_TAP_TO_RESUME)
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_MONITORING_ALERTS)
             .setSmallIcon(R.drawable.ic_notification_eye)
@@ -111,18 +119,71 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier {
             .setContentIntent(openAppIntent)
             .build()
 
-        try {
-            notificationManager.notify(NOTIFICATION_ID_RESUME_FALLBACK, notification)
-        } catch (_: SecurityException) {
-            // Permission revoked concurrently; degrade safely.
-        }
+        notifySafely(NOTIFICATION_ID_RESUME_FALLBACK, notification)
     }
 
     override fun cancelTapToResume() {
         notificationManager.cancel(NOTIFICATION_ID_RESUME_FALLBACK)
     }
 
-    private fun canPostNotifications(): Boolean {
+    override fun showBlinkReminder(event: ReminderEvent): Boolean {
+        if (!canPostNotifications()) return false
+        ensureChannels()
+
+        val dismissIntent = createDismissPendingIntent(
+            requestCode = REQUEST_DISMISS_BLINK,
+            action = NotificationActionReceiver.ACTION_DISMISS_BLINK_REMINDER,
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_BLINK_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_eye)
+            .setContentTitle("Time to blink")
+            .setContentText(event.message)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(createOpenAppPendingIntent(REQUEST_OPEN_FROM_BLINK))
+            .setDeleteIntent(dismissIntent)
+            .addAction(0, "Dismiss", dismissIntent)
+            .build()
+
+        return notifySafely(NOTIFICATION_ID_BLINK_REMINDER, notification)
+    }
+
+    override fun cancelBlinkReminder() {
+        notificationManager.cancel(NOTIFICATION_ID_BLINK_REMINDER)
+    }
+
+    override fun showScreenBreakReminder(event: ScreenBreakEvent): Boolean {
+        if (!canPostNotifications()) return false
+        ensureChannels()
+
+        val dismissIntent = createDismissPendingIntent(
+            requestCode = REQUEST_DISMISS_SCREEN_BREAK,
+            action = NotificationActionReceiver.ACTION_DISMISS_SCREEN_BREAK_REMINDER,
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_SCREEN_BREAK_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_eye)
+            .setContentTitle(event.title)
+            .setContentText(event.message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.message))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(createOpenAppPendingIntent(REQUEST_OPEN_FROM_BREAK))
+            .setDeleteIntent(dismissIntent)
+            .addAction(0, "Dismiss", dismissIntent)
+            .build()
+
+        return notifySafely(NOTIFICATION_ID_SCREEN_BREAK_REMINDER, notification)
+    }
+
+    override fun cancelScreenBreakReminder() {
+        notificationManager.cancel(NOTIFICATION_ID_SCREEN_BREAK_REMINDER)
+    }
+
+    override fun canPostNotifications(): Boolean {
         if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) {
             return false
         }
@@ -135,15 +196,54 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier {
         return true
     }
 
+    private fun createOpenAppPendingIntent(requestCode: Int): PendingIntent =
+        PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun createDismissPendingIntent(requestCode: Int, action: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            appContext,
+            requestCode,
+            Intent(appContext, NotificationActionReceiver::class.java).apply {
+                this.action = action
+                setPackage(appContext.packageName)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun notifySafely(id: Int, notification: Notification): Boolean =
+        try {
+            notificationManager.notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+
     companion object {
         const val CHANNEL_MONITORING_STATUS = "luma_monitoring_status"
         const val CHANNEL_MONITORING_ALERTS = "luma_monitoring_alerts"
+        const val CHANNEL_BLINK_REMINDERS = "luma_blink_reminders"
+        const val CHANNEL_SCREEN_BREAK_REMINDERS = "luma_screen_break_reminders"
 
         const val NOTIFICATION_ID_ONGOING = 1001
+        const val NOTIFICATION_ID_BLINK_REMINDER = 1002
+        const val NOTIFICATION_ID_SCREEN_BREAK_REMINDER = 1003
         const val NOTIFICATION_ID_RESUME_FALLBACK = 1004
 
         private const val REQUEST_OPEN_APP = 101
         private const val REQUEST_STOP_MONITORING = 102
         private const val REQUEST_TAP_TO_RESUME = 103
+        private const val REQUEST_OPEN_FROM_BLINK = 104
+        private const val REQUEST_OPEN_FROM_BREAK = 105
+        private const val REQUEST_DISMISS_BLINK = 106
+        private const val REQUEST_DISMISS_SCREEN_BREAK = 107
     }
 }

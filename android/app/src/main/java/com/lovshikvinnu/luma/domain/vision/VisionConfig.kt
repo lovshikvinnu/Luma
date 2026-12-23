@@ -79,5 +79,6 @@ data class VisionSnapshot(
     val currentEar: Double? = null,
     val leftEar: Double? = null,
     val rightEar: Double? = null,
+    val lastBlinkTimestampS: Double? = null,
     val errorMessage: String? = null,
 )

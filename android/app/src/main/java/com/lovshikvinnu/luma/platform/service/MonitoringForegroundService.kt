@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.lovshikvinnu.luma.LumaApplication
@@ -16,20 +17,23 @@ import com.lovshikvinnu.luma.platform.camera.CameraMonitorController
 import com.lovshikvinnu.luma.platform.notifications.LumaNotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Sole owner of CameraX, MediaPipe FaceLandmarker, and BlinkFrameAnalyzer resources.
- * Runs as a camera foreground service only while permitted and stops immediately on Stop,
- * screen-off/lock, Battery Saver stop policy, or camera permission loss.
+ * Sole owner of CameraX, MediaPipe FaceLandmarker, BlinkFrameAnalyzer, and active reminder
+ * session evaluation while monitoring is running.
  */
 class MonitoringForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var cameraMonitorController: CameraMonitorController? = null
+    private var screenBreakJob: Job? = null
     private lateinit var notificationHelper: LumaNotificationHelper
     private lateinit var app: LumaApplication
     private var terminatingWithError = false
@@ -45,6 +49,15 @@ class MonitoringForegroundService : Service() {
                 if (terminatingWithError) return@collect
 
                 app.visionStateStore.update(snapshot)
+                val nowS = monotonicSeconds()
+                app.reminderCoordinator.onVisionSnapshot(snapshot, nowS)
+
+                if (snapshot.cameraStatus == CameraStatus.ACTIVE) {
+                    ensureScreenBreakTimerRunning()
+                } else {
+                    cancelScreenBreakTimer()
+                }
+
                 if (snapshot.cameraStatus == CameraStatus.ERROR ||
                     snapshot.cameraStatus == CameraStatus.UNAVAILABLE
                 ) {
@@ -92,6 +105,10 @@ class MonitoringForegroundService : Service() {
 
                 terminatingWithError = false
                 app.visionStateStore.resetToStopped()
+                app.reminderCoordinator.startSession(
+                    restoredAccumulatedS = app.currentScreenBreakAccumulatedS,
+                    nowS = monotonicSeconds(),
+                )
                 app.monitoringController.onServiceRunningChanged(true)
                 cameraMonitorController?.start()
             }
@@ -106,9 +123,11 @@ class MonitoringForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        cancelScreenBreakTimer()
         serviceScope.cancel()
         cameraMonitorController?.stop()
         cameraMonitorController = null
+        app.reminderCoordinator.stopSession(monotonicSeconds())
         app.monitoringController.onServiceRunningChanged(false)
         app.visionStateStore.resetPreservingError()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -116,6 +135,23 @@ class MonitoringForegroundService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun ensureScreenBreakTimerRunning() {
+        if (screenBreakJob?.isActive == true) return
+        screenBreakJob = serviceScope.launch {
+            while (isActive) {
+                val delayMs = app.reminderCoordinator.remainingScreenBreakDelayMs(monotonicSeconds())
+                    ?: break
+                delay(delayMs)
+                app.reminderCoordinator.evaluateScreenBreak(monotonicSeconds())
+            }
+        }
+    }
+
+    private fun cancelScreenBreakTimer() {
+        screenBreakJob?.cancel()
+        screenBreakJob = null
+    }
 
     private fun promoteToForeground(): Boolean {
         val notification = notificationHelper.buildOngoingMonitoringNotification()
@@ -146,7 +182,9 @@ class MonitoringForegroundService : Service() {
     }
 
     private fun stopCameraAndSelf(preserveError: Boolean) {
+        cancelScreenBreakTimer()
         cameraMonitorController?.stop()
+        app.reminderCoordinator.stopSession(monotonicSeconds())
         app.monitoringController.onServiceRunningChanged(false)
         if (preserveError) {
             app.visionStateStore.resetPreservingError()
@@ -156,6 +194,8 @@ class MonitoringForegroundService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+
+    private fun monotonicSeconds(): Double = SystemClock.elapsedRealtime() / 1000.0
 
     companion object {
         const val ACTION_START_MONITORING = "com.lovshikvinnu.luma.action.START_MONITORING"

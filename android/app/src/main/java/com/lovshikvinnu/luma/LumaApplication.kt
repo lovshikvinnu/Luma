@@ -8,6 +8,9 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.lovshikvinnu.luma.data.settings.DataStoreSettingsRepository
 import com.lovshikvinnu.luma.data.settings.SettingsRepository
 import com.lovshikvinnu.luma.domain.lifecycle.MonitoringController
+import com.lovshikvinnu.luma.domain.reminder.ReminderEngine
+import com.lovshikvinnu.luma.domain.reminder.ReminderNotificationCoordinator
+import com.lovshikvinnu.luma.domain.reminder.ScreenBreakTracker
 import com.lovshikvinnu.luma.domain.vision.VisionStateStore
 import com.lovshikvinnu.luma.platform.notifications.LumaNotificationHelper
 import com.lovshikvinnu.luma.platform.power.PowerStateController
@@ -41,6 +44,12 @@ class LumaApplication : Application() {
         private set
     lateinit var serviceCoordinator: MonitoringServiceCoordinator
         private set
+    lateinit var reminderCoordinator: ReminderNotificationCoordinator
+        private set
+
+    @Volatile
+    var currentScreenBreakAccumulatedS: Double = 0.0
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -51,6 +60,20 @@ class LumaApplication : Application() {
         visionStateStore = VisionStateStore()
         notificationHelper = LumaNotificationHelper(this)
         notificationHelper.ensureChannels()
+
+        reminderCoordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(),
+            notifier = notificationHelper,
+            onPersistScreenBreakAccumulated = { seconds ->
+                currentScreenBreakAccumulatedS = seconds
+                appScope.launch {
+                    withContext(NonCancellable) {
+                        settingsRepository.setScreenBreakAccumulatedS(seconds)
+                    }
+                }
+            },
+        )
 
         serviceCoordinator = MonitoringServiceCoordinator(
             monitoringController = monitoringController,
@@ -79,6 +102,11 @@ class LumaApplication : Application() {
 
         appScope.launch {
             val initialSettings = settingsRepository.settings.first()
+            currentScreenBreakAccumulatedS = initialSettings.screenBreakAccumulatedS
+            reminderCoordinator.startSession(
+                restoredAccumulatedS = initialSettings.screenBreakAccumulatedS,
+                nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+            )
             monitoringController.restoreSettings(initialSettings)
             monitoringController.onAppLaunched()
             settingsRepository.settings.drop(1).collect { updated ->

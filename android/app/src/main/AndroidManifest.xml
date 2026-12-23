@@ -35,6 +35,10 @@
             android:name=".platform.service.MonitoringForegroundService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <receiver
+            android:name=".platform.notifications.NotificationActionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
