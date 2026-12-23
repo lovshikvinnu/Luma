@@ -49,6 +49,7 @@ class CameraMonitorController(
     private var analysisExecutor: ExecutorService? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
+    @Volatile
     private var activeSession = false
 
     init {

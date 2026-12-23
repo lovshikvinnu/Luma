@@ -19,12 +19,30 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Guarantees ImageProxy closure on every path and prevents concurrent inference.
  */
-class BlinkFrameAnalyzer(
+class BlinkFrameAnalyzer internal constructor(
     private val landmarkerRunner: FaceLandmarkerRunner,
     private val config: VisionConfig,
     private val onSnapshot: (VisionSnapshot) -> Unit,
     private val onError: (String) -> Unit,
+    private val clockMs: () -> Long,
+    private val bitmapAllocator: (Int, Int) -> Bitmap?,
 ) : ImageAnalysis.Analyzer {
+
+    constructor(
+        landmarkerRunner: FaceLandmarkerRunner,
+        config: VisionConfig,
+        onSnapshot: (VisionSnapshot) -> Unit,
+        onError: (String) -> Unit,
+    ) : this(
+        landmarkerRunner = landmarkerRunner,
+        config = config,
+        onSnapshot = onSnapshot,
+        onError = onError,
+        clockMs = { SystemClock.elapsedRealtime() },
+        bitmapAllocator = { width, height ->
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        },
+    )
 
     private val blinkDetector = BlinkDetector(config.blinkDetection)
     private val blinkStateTracker = BlinkStateTracker()
@@ -76,14 +94,25 @@ class BlinkFrameAnalyzer(
     }
 
     private fun processFrame(imageProxy: ImageProxy) {
-        val nowMs = SystemClock.elapsedRealtime()
+        val nowMs = clockMs()
         val nowS = nowMs / 1000.0
         if (!rateGate.shouldRunInference(nowS)) {
             return
         }
 
-        val bitmap = copyRgbaToReusableBitmap(imageProxy) ?: return
-        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+        val bitmap = try {
+            copyRgbaToReusableBitmap(imageProxy)
+        } catch (t: Throwable) {
+            reportFatalError(t.message ?: "Failed to prepare camera frame for blink detection")
+            return
+        }
+
+        val rotationDegrees = try {
+            imageProxy.imageInfo.rotationDegrees
+        } catch (t: Throwable) {
+            reportFatalError(t.message ?: "Failed to read camera frame orientation")
+            return
+        }
 
         val eyeLandmarks = try {
             if (stopped.get() || !landmarkerRunner.isOpen) return
@@ -93,9 +122,7 @@ class BlinkFrameAnalyzer(
                 timestampMs = nowMs,
             )
         } catch (t: Throwable) {
-            if (!stopped.get()) {
-                onError(t.message ?: "Face landmark inference failed")
-            }
+            reportFatalError(t.message ?: "Face landmark inference failed")
             return
         }
 
@@ -157,23 +184,43 @@ class BlinkFrameAnalyzer(
         )
     }
 
-    private fun copyRgbaToReusableBitmap(imageProxy: ImageProxy): Bitmap? {
-        val plane = imageProxy.planes.firstOrNull() ?: return null
+    private fun reportFatalError(message: String) {
+        if (stopped.compareAndSet(false, true)) {
+            onError(message)
+        }
+    }
+
+    private fun copyRgbaToReusableBitmap(imageProxy: ImageProxy): Bitmap {
+        val plane = imageProxy.planes.firstOrNull()
+            ?: throw IllegalStateException("Camera frame missing RGBA plane")
         val width = imageProxy.width
         val height = imageProxy.height
-        if (width <= 0 || height <= 0) return null
+        require(width > 0 && height > 0) {
+            "Invalid camera frame dimensions: ${width}x$height"
+        }
 
-        val bitmap = reusableBitmap?.takeIf {
-            !it.isRecycled && it.width == width && it.height == height
-        } ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-            reusableBitmap?.recycle()
-            reusableBitmap = it
+        val expectedRowBytes = width * 4
+        val rowStride = plane.rowStride
+        require(rowStride >= expectedRowBytes) {
+            "Invalid RGBA row stride $rowStride for width $width"
         }
 
         val buffer = plane.buffer
         buffer.rewind()
-        val expectedRowBytes = width * 4
-        val rowStride = plane.rowStride
+        val minRequiredBufferBytes = rowStride * (height - 1) + expectedRowBytes
+        require(buffer.remaining() >= minRequiredBufferBytes) {
+            "RGBA buffer too small: ${buffer.remaining()} < $minRequiredBufferBytes"
+        }
+
+        val bitmap = reusableBitmap?.takeIf {
+            !it.isRecycled && it.width == width && it.height == height
+        } ?: (
+            bitmapAllocator(width, height)
+                ?: throw IllegalStateException("Unable to allocate RGBA frame bitmap")
+            ).also {
+            reusableBitmap?.recycle()
+            reusableBitmap = it
+        }
 
         if (rowStride == expectedRowBytes) {
             bitmap.copyPixelsFromBuffer(buffer)
