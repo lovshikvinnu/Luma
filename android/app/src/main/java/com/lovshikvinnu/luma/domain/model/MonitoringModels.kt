@@ -28,6 +28,7 @@ enum class StopReason {
 data class LumaSettings(
     val monitoringMode: MonitoringMode = MonitoringMode.MANUAL,
     val batterySaverPolicy: BatterySaverPolicy = BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
+    val userExplicitlyStopped: Boolean = false,
 )
 
 data class MonitoringInputs(

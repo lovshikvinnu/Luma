@@ -3,6 +3,7 @@ package com.lovshikvinnu.luma.data.settings
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -18,6 +19,7 @@ interface SettingsRepository {
     val settings: Flow<LumaSettings>
     suspend fun setMonitoringMode(mode: MonitoringMode)
     suspend fun setBatterySaverPolicy(policy: BatterySaverPolicy)
+    suspend fun setUserExplicitlyStopped(stopped: Boolean)
 }
 
 class DataStoreSettingsRepository(
@@ -30,6 +32,7 @@ class DataStoreSettingsRepository(
         LumaSettings(
             monitoringMode = parseMonitoringMode(prefs[KEY_MONITORING_MODE]),
             batterySaverPolicy = parseBatterySaverPolicy(prefs[KEY_BATTERY_SAVER_POLICY]),
+            userExplicitlyStopped = prefs[KEY_USER_EXPLICITLY_STOPPED] ?: false,
         )
     }
 
@@ -45,9 +48,16 @@ class DataStoreSettingsRepository(
         }
     }
 
+    override suspend fun setUserExplicitlyStopped(stopped: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_USER_EXPLICITLY_STOPPED] = stopped
+        }
+    }
+
     companion object {
         private val KEY_MONITORING_MODE = stringPreferencesKey("monitoring_mode")
         private val KEY_BATTERY_SAVER_POLICY = stringPreferencesKey("battery_saver_policy")
+        private val KEY_USER_EXPLICITLY_STOPPED = booleanPreferencesKey("user_explicitly_stopped")
 
         internal fun parseMonitoringMode(raw: String?): MonitoringMode =
             MonitoringMode.entries.firstOrNull { it.name == raw } ?: MonitoringMode.MANUAL

@@ -27,6 +27,29 @@ class MonitoringController(
     private val _state = MutableStateFlow(evaluateState(initialInputs))
     val state: StateFlow<MonitoringState> = _state.asStateFlow()
 
+    private var hasRestoredSettings = false
+
+    /**
+     * Restores persisted settings (including explicit Stop state) once on startup before
+     * evaluating whether Continuous mode may start.
+     */
+    fun restoreSettings(settings: LumaSettings) {
+        if (hasRestoredSettings) return
+        hasRestoredSettings = true
+        updateInputs { current ->
+            current.copy(
+                monitoringMode = settings.monitoringMode,
+                batterySaverPolicy = settings.batterySaverPolicy,
+                userExplicitlyStopped = settings.userExplicitlyStopped,
+                manualSessionActive = if (settings.monitoringMode == MonitoringMode.MANUAL) {
+                    false
+                } else {
+                    current.manualSessionActive
+                },
+            )
+        }
+    }
+
     fun onSettingsChanged(settings: LumaSettings) {
         updateInputs { current ->
             val modeChanged = current.monitoringMode != settings.monitoringMode
@@ -47,6 +70,7 @@ class MonitoringController(
     }
 
     fun onStartRequested() {
+        hasRestoredSettings = true
         updateInputs { current ->
             current.copy(
                 userExplicitlyStopped = false,
@@ -56,6 +80,7 @@ class MonitoringController(
     }
 
     fun onStopRequested() {
+        hasRestoredSettings = true
         updateInputs { current ->
             current.copy(
                 userExplicitlyStopped = true,

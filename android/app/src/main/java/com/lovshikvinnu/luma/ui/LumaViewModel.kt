@@ -11,10 +11,14 @@ import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
 import com.lovshikvinnu.luma.platform.power.PowerStateController
 import com.lovshikvinnu.luma.platform.screen.ScreenStateController
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LumaViewModel(
     private val settingsRepository: SettingsRepository,
@@ -36,7 +40,10 @@ class LumaViewModel(
         screenStateController.start()
 
         viewModelScope.launch {
-            settingsRepository.settings.collect { currentSettings ->
+            val initialSettings = settingsRepository.settings.first()
+            monitoringController.restoreSettings(initialSettings)
+            monitoringController.onAppLaunched()
+            settingsRepository.settings.drop(1).collect { currentSettings ->
                 monitoringController.onSettingsChanged(currentSettings)
             }
         }
@@ -50,7 +57,6 @@ class LumaViewModel(
                 monitoringController.onScreenStateChanged(isActive)
             }
         }
-        monitoringController.onAppLaunched()
     }
 
     fun setMonitoringMode(mode: MonitoringMode) {
@@ -67,10 +73,20 @@ class LumaViewModel(
 
     fun onStartClicked() {
         monitoringController.onStartRequested()
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setUserExplicitlyStopped(false)
+            }
+        }
     }
 
     fun onStopClicked() {
         monitoringController.onStopRequested()
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setUserExplicitlyStopped(true)
+            }
+        }
     }
 
     override fun onCleared() {
