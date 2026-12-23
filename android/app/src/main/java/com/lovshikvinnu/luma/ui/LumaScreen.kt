@@ -29,6 +29,7 @@ import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
 import com.lovshikvinnu.luma.domain.model.StopReason
+import com.lovshikvinnu.luma.domain.reminder.ReminderUiState
 import com.lovshikvinnu.luma.domain.vision.CameraStatus
 import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
 import java.util.Locale
@@ -38,12 +39,15 @@ fun LumaScreen(
     settings: LumaSettings,
     state: MonitoringState,
     vision: VisionSnapshot,
-    permissionDenied: Boolean,
+    reminderState: ReminderUiState,
+    cameraPermissionDenied: Boolean,
+    notificationPermissionDenied: Boolean,
     onSelectMode: (MonitoringMode) -> Unit,
     onSelectBatterySaverPolicy: (BatterySaverPolicy) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onGrantCameraPermission: () -> Unit,
+    onGrantNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
     Surface(
@@ -80,7 +84,7 @@ fun LumaScreen(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            text = if (permissionDenied) {
+                            text = if (cameraPermissionDenied) {
                                 "Camera access was denied. Luma processes front-camera frames strictly in memory to detect blinks and never saves footage. Allow camera access to monitor."
                             } else {
                                 "Luma uses the front camera locally in memory to measure blinks. No frames are recorded or uploaded."
@@ -92,10 +96,39 @@ fun LumaScreen(
                             Button(onClick = onGrantCameraPermission) {
                                 Text("Allow Camera")
                             }
-                            if (permissionDenied) {
+                            if (cameraPermissionDenied) {
                                 OutlinedButton(onClick = onOpenAppSettings) {
                                     Text("App Settings")
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!reminderState.notificationsEnabled) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Notifications disabled",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Blink and 20-minute screen-break reminders cannot be displayed while Android notifications are blocked. Monitoring can still run, or you can enable notifications.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!notificationPermissionDenied) {
+                                Button(onClick = onGrantNotificationPermission) {
+                                    Text("Allow Notifications")
+                                }
+                            }
+                            OutlinedButton(onClick = onOpenAppSettings) {
+                                Text("App Settings")
                             }
                         }
                     }
@@ -146,7 +179,7 @@ fun LumaScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "Live Blink Telemetry",
+                        text = "Live Blink & Reminder Status",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
@@ -162,7 +195,13 @@ fun LumaScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "EAR: ${vision.currentEar?.let { String.format(Locale.US, "%.3f", it) } ?: "—"}",
+                        text = "EAR: ${vision.currentEar?.let { String.format(Locale.US, "%.3f", it) } ?: "—"} · " +
+                            "Screen break: ${formatBreakTime(reminderState.accumulatedScreenBreakS)} / 20:00",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatReminderStatus(reminderState, state.isMonitoring),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -226,7 +265,7 @@ fun LumaScreen(
 
             Text(
                 text = "Local processing only: no accounts, no cloud uploads, no analytics, and no recordings. " +
-                    "M2 monitors while Luma is open; background reminders and foreground service arrive in M3. Not a medical device.",
+                    "Camera monitoring runs in a foreground service while active and stops immediately on screen off. Not a medical device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -268,14 +307,15 @@ private fun ModeOptionRow(
 }
 
 private fun formatStopReason(reason: StopReason): String = when (reason) {
-    StopReason.NONE -> "Active in-app blink monitoring."
+    StopReason.NONE -> "Active background blink monitoring."
     StopReason.NOT_STARTED -> "Monitoring has not been started."
     StopReason.USER_STOPPED -> "Stopped by user. Press Start Monitoring to resume."
     StopReason.SCREEN_OFF -> "Stopped while screen is off or locked."
     StopReason.BATTERY_SAVER -> "Stopped because Battery Saver is enabled."
     StopReason.CAMERA_PERMISSION_MISSING -> "Camera permission is required for blink monitoring."
     StopReason.MANUAL_MODE_REQUIRES_START -> "Manual mode active. Press Start Monitoring to begin."
-    StopReason.APP_IN_BACKGROUND -> "Stopped while Luma is in the background (M2 in-app mode)."
+    StopReason.REQUIRES_APP_TO_RESUME -> "Paused after stopping in background. Open Luma to resume."
+    StopReason.CAMERA_ERROR -> "Stopped due to a camera error. Press Start Monitoring to retry."
 }
 
 private fun formatCameraStatus(status: CameraStatus): String = when (status) {
@@ -284,4 +324,31 @@ private fun formatCameraStatus(status: CameraStatus): String = when (status) {
     CameraStatus.ACTIVE -> "Active"
     CameraStatus.UNAVAILABLE -> "Unavailable"
     CameraStatus.ERROR -> "Error"
+}
+
+private fun formatBreakTime(accumulatedSeconds: Double): String {
+    val totalSeconds = accumulatedSeconds.toInt().coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+}
+
+private fun formatReminderStatus(reminderState: ReminderUiState, isMonitoring: Boolean): String {
+    if (!reminderState.notificationsEnabled) {
+        return "Reminders: Disabled (notifications blocked)"
+    }
+    if (reminderState.blinkReminderActive && reminderState.screenBreakReminderActive) {
+        return "Reminders: Blink & screen-break notifications active"
+    }
+    if (reminderState.blinkReminderActive) {
+        return "Reminders: Blink reminder active (blink to dismiss)"
+    }
+    if (reminderState.screenBreakReminderActive) {
+        return "Reminders: 20-minute screen-break notification active"
+    }
+    return if (isMonitoring) {
+        "Reminders: Armed (15s blink · 20m break)"
+    } else {
+        "Reminders: Idle"
+    }
 }

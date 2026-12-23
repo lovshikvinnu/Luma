@@ -94,4 +94,33 @@ class DataStoreSettingsRepositoryTest {
             job3.cancelAndJoin()
         }
     }
+
+    @Test
+    fun screenBreakAccumulatedTimePersistsAcrossRecreatedDataStore() = runBlocking {
+        val file = tempFolder.newFile("screen_break.preferences_pb")
+
+        val job1 = Job()
+        val scope1 = CoroutineScope(Dispatchers.IO + job1)
+        try {
+            val dataStore1 = PreferenceDataStoreFactory.create(scope = scope1, produceFile = { file })
+            val repo1 = DataStoreSettingsRepository(dataStore1)
+            repo1.setScreenBreakAccumulatedS(742.5)
+            assertEquals(742.5, repo1.settings.first().screenBreakAccumulatedS, 1e-9)
+        } finally {
+            job1.cancelAndJoin()
+        }
+
+        val job2 = Job()
+        val scope2 = CoroutineScope(Dispatchers.IO + job2)
+        try {
+            val dataStore2 = PreferenceDataStoreFactory.create(scope = scope2, produceFile = { file })
+            val repo2 = DataStoreSettingsRepository(dataStore2)
+            assertEquals(742.5, repo2.settings.first().screenBreakAccumulatedS, 1e-9)
+
+            repo2.setScreenBreakAccumulatedS(0.0)
+            assertEquals(0.0, repo2.settings.first().screenBreakAccumulatedS, 1e-9)
+        } finally {
+            job2.cancelAndJoin()
+        }
+    }
 }

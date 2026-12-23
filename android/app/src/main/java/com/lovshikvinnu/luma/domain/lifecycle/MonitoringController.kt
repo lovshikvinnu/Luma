@@ -1,5 +1,6 @@
 package com.lovshikvinnu.luma.domain.lifecycle
 
+import com.lovshikvinnu.luma.domain.model.BatterySaverPolicy
 import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringInputs
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
@@ -11,12 +12,12 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Coordinates monitoring lifecycle state transitions without owning camera resources.
- * Camera ownership will live inside the foreground service/controller in M2.
+ * Camera ownership lives exclusively in MonitoringForegroundService.
  */
 class MonitoringController(
     initialInputs: MonitoringInputs = MonitoringInputs(
         monitoringMode = MonitoringMode.MANUAL,
-        batterySaverPolicy = com.lovshikvinnu.luma.domain.model.BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
+        batterySaverPolicy = BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
         screenOn = true,
         batterySaverActive = false,
         cameraPermissionGranted = false,
@@ -75,6 +76,8 @@ class MonitoringController(
             current.copy(
                 userExplicitlyStopped = false,
                 manualSessionActive = true,
+                serviceStartBlocked = false,
+                cameraError = false,
             )
         }
     }
@@ -85,6 +88,8 @@ class MonitoringController(
             current.copy(
                 userExplicitlyStopped = true,
                 manualSessionActive = false,
+                serviceStartBlocked = false,
+                cameraError = false,
             )
         }
     }
@@ -95,6 +100,7 @@ class MonitoringController(
                 screenOn = screenOn,
                 // Manual mode must remain stopped after screen-off -> screen-on.
                 manualSessionActive = if (!screenOn) false else current.manualSessionActive,
+                serviceStartBlocked = if (!screenOn) false else current.serviceStartBlocked,
             )
         }
     }
@@ -110,6 +116,7 @@ class MonitoringController(
             current.copy(
                 cameraPermissionGranted = granted,
                 manualSessionActive = if (!granted) false else current.manualSessionActive,
+                serviceStartBlocked = if (!granted) false else current.serviceStartBlocked,
             )
         }
     }
@@ -118,8 +125,40 @@ class MonitoringController(
         updateInputs { current ->
             current.copy(
                 appInForeground = inForeground,
-                // M2 is limited to in-app monitoring; Manual mode requires explicit Start on return.
-                manualSessionActive = if (!inForeground) false else current.manualSessionActive,
+                serviceStartBlocked = if (inForeground) false else current.serviceStartBlocked,
+            )
+        }
+    }
+
+    fun onServiceRunningChanged(running: Boolean) {
+        updateInputs { current ->
+            current.copy(
+                serviceRunning = running,
+                serviceStartBlocked = if (running) false else current.serviceStartBlocked,
+            )
+        }
+    }
+
+    fun onServiceStartBlocked() {
+        updateInputs { current ->
+            current.copy(
+                serviceRunning = false,
+                serviceStartBlocked = true,
+                manualSessionActive = false,
+            )
+        }
+    }
+
+    /**
+     * Records a fatal camera initialization/runtime error atomically with service teardown
+     * so foreground policy does not automatically relaunch the service until an explicit user retry.
+     */
+    fun onCameraError() {
+        updateInputs { current ->
+            current.copy(
+                serviceRunning = false,
+                manualSessionActive = false,
+                cameraError = true,
             )
         }
     }

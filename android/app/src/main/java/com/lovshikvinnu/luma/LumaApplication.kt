@@ -2,22 +2,29 @@ package com.lovshikvinnu.luma
 
 import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.lovshikvinnu.luma.data.settings.DataStoreSettingsRepository
 import com.lovshikvinnu.luma.data.settings.SettingsRepository
 import com.lovshikvinnu.luma.domain.lifecycle.MonitoringController
-import com.lovshikvinnu.luma.platform.camera.CameraMonitorController
+import com.lovshikvinnu.luma.domain.reminder.ReminderEngine
+import com.lovshikvinnu.luma.domain.reminder.ReminderNotificationCoordinator
+import com.lovshikvinnu.luma.domain.reminder.ScreenBreakTracker
+import com.lovshikvinnu.luma.domain.vision.VisionStateStore
+import com.lovshikvinnu.luma.platform.notifications.LumaNotificationHelper
 import com.lovshikvinnu.luma.platform.power.PowerStateController
 import com.lovshikvinnu.luma.platform.screen.ScreenStateController
+import com.lovshikvinnu.luma.platform.service.MonitoringForegroundService
+import com.lovshikvinnu.luma.platform.service.MonitoringServiceCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LumaApplication : Application() {
 
@@ -31,7 +38,17 @@ class LumaApplication : Application() {
         private set
     lateinit var screenStateController: ScreenStateController
         private set
-    lateinit var cameraMonitorController: CameraMonitorController
+    lateinit var visionStateStore: VisionStateStore
+        private set
+    lateinit var notificationHelper: LumaNotificationHelper
+        private set
+    lateinit var serviceCoordinator: MonitoringServiceCoordinator
+        private set
+    lateinit var reminderCoordinator: ReminderNotificationCoordinator
+        private set
+
+    @Volatile
+    var currentScreenBreakAccumulatedS: Double = 0.0
         private set
 
     override fun onCreate() {
@@ -40,12 +57,38 @@ class LumaApplication : Application() {
         monitoringController = MonitoringController()
         powerStateController = PowerStateController(this)
         screenStateController = ScreenStateController(this)
-        cameraMonitorController = CameraMonitorController(this)
+        visionStateStore = VisionStateStore()
+        notificationHelper = LumaNotificationHelper(this)
+        notificationHelper.ensureChannels()
+
+        reminderCoordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(),
+            notifier = notificationHelper,
+            onPersistScreenBreakAccumulated = { seconds ->
+                currentScreenBreakAccumulatedS = seconds
+                appScope.launch {
+                    withContext(NonCancellable) {
+                        settingsRepository.setScreenBreakAccumulatedS(seconds)
+                    }
+                }
+            },
+        )
+
+        serviceCoordinator = MonitoringServiceCoordinator(
+            monitoringController = monitoringController,
+            serviceLauncher = MonitoringForegroundService.createLauncher(this),
+            resumeNotifier = notificationHelper,
+        )
 
         powerStateController.start()
         screenStateController.start()
 
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
+        val processLifecycle = ProcessLifecycleOwner.get().lifecycle
+        monitoringController.onAppForegroundChanged(
+            processLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        processLifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     monitoringController.onAppForegroundChanged(true)
@@ -59,6 +102,11 @@ class LumaApplication : Application() {
 
         appScope.launch {
             val initialSettings = settingsRepository.settings.first()
+            currentScreenBreakAccumulatedS = initialSettings.screenBreakAccumulatedS
+            reminderCoordinator.startSession(
+                restoredAccumulatedS = initialSettings.screenBreakAccumulatedS,
+                nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+            )
             monitoringController.restoreSettings(initialSettings)
             monitoringController.onAppLaunched()
             settingsRepository.settings.drop(1).collect { updated ->
@@ -79,16 +127,18 @@ class LumaApplication : Application() {
         }
 
         appScope.launch {
-            monitoringController.state
-                .map { it.isMonitoring }
-                .distinctUntilChanged()
-                .collect { shouldMonitor ->
-                    if (shouldMonitor) {
-                        cameraMonitorController.start()
-                    } else {
-                        cameraMonitorController.stop()
-                    }
-                }
+            monitoringController.state.collect { state ->
+                serviceCoordinator.onStateChanged(state)
+            }
+        }
+    }
+
+    fun onUserStoppedFromNotification() {
+        monitoringController.onStopRequested()
+        appScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setUserExplicitlyStopped(true)
+            }
         }
     }
 }

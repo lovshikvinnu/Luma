@@ -139,6 +139,7 @@ class BlinkFrameAnalyzer internal constructor(
                     totalBlinks = blinkStateTracker.totalBlinks,
                     timeSinceLastBlinkS = elapsed,
                     timerPaused = true,
+                    lastBlinkTimestampS = blinkStateTracker.lastBlinkTimestampS,
                 ),
             )
             return
@@ -157,6 +158,7 @@ class BlinkFrameAnalyzer internal constructor(
                     totalBlinks = blinkStateTracker.totalBlinks,
                     timeSinceLastBlinkS = elapsed,
                     timerPaused = true,
+                    lastBlinkTimestampS = blinkStateTracker.lastBlinkTimestampS,
                 ),
             )
             return
@@ -180,6 +182,7 @@ class BlinkFrameAnalyzer internal constructor(
                 currentEar = ears.averageEar,
                 leftEar = ears.leftEar,
                 rightEar = ears.rightEar,
+                lastBlinkTimestampS = blinkStateTracker.lastBlinkTimestampS,
             ),
         )
     }

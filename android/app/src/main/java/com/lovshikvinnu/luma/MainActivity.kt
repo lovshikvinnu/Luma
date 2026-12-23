@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -22,44 +23,61 @@ import com.lovshikvinnu.luma.ui.theme.LumaTheme
 
 class MainActivity : ComponentActivity() {
 
-    private var permissionDenied by mutableStateOf(false)
+    private var cameraPermissionDenied by mutableStateOf(false)
+    private var notificationPermissionDenied by mutableStateOf(false)
+
+    private val app: LumaApplication
+        get() = application as LumaApplication
 
     private val viewModel: LumaViewModel by viewModels {
-        val app = application as LumaApplication
         LumaViewModel.Factory(
             settingsRepository = app.settingsRepository,
             monitoringController = app.monitoringController,
-            visionSnapshot = app.cameraMonitorController.snapshot,
+            visionSnapshot = app.visionStateStore.snapshot,
+            reminderState = app.reminderCoordinator.uiState,
         )
     }
 
-    private val cameraPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        permissionDenied = !granted
-        viewModel.onCameraPermissionChanged(granted)
+    private val permissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        if (Manifest.permission.CAMERA in results) {
+            val cameraGranted = results[Manifest.permission.CAMERA] == true
+            cameraPermissionDenied = !cameraGranted
+            viewModel.onCameraPermissionChanged(cameraGranted)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            Manifest.permission.POST_NOTIFICATIONS in results
+        ) {
+            notificationPermissionDenied = results[Manifest.permission.POST_NOTIFICATIONS] != true
+        }
+        app.reminderCoordinator.refreshNotificationPermissionState()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        syncCameraPermission()
+        syncPermissions()
 
         setContent {
             LumaTheme {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val state by viewModel.monitoringState.collectAsStateWithLifecycle()
                 val vision by viewModel.visionSnapshot.collectAsStateWithLifecycle()
+                val reminderState by viewModel.reminderState.collectAsStateWithLifecycle()
                 LumaScreen(
                     settings = settings,
                     state = state,
                     vision = vision,
-                    permissionDenied = permissionDenied,
+                    reminderState = reminderState,
+                    cameraPermissionDenied = cameraPermissionDenied,
+                    notificationPermissionDenied = notificationPermissionDenied,
                     onSelectMode = viewModel::setMonitoringMode,
                     onSelectBatterySaverPolicy = viewModel::setBatterySaverPolicy,
                     onStart = ::handleStartRequested,
                     onStop = viewModel::onStopClicked,
                     onGrantCameraPermission = ::requestCameraPermission,
+                    onGrantNotificationPermission = ::requestNotificationPermission,
                     onOpenAppSettings = ::openAppSettings,
                 )
             }
@@ -68,26 +86,50 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        syncCameraPermission()
+        syncPermissions()
     }
 
-    private fun syncCameraPermission() {
-        val granted = hasCameraPermission()
-        if (granted) {
-            permissionDenied = false
+    private fun syncPermissions() {
+        val cameraGranted = hasCameraPermission()
+        if (cameraGranted) {
+            cameraPermissionDenied = false
         }
-        viewModel.onCameraPermissionChanged(granted)
+        viewModel.onCameraPermissionChanged(cameraGranted)
+
+        if (hasPostNotificationsPermission()) {
+            notificationPermissionDenied = false
+        }
+        app.reminderCoordinator.refreshNotificationPermissionState()
     }
 
     private fun handleStartRequested() {
         viewModel.onStartClicked()
-        if (!hasCameraPermission() && !permissionDenied) {
-            requestCameraPermission()
+        val missing = buildList {
+            if (!hasCameraPermission() && !cameraPermissionDenied) {
+                add(Manifest.permission.CAMERA)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !hasPostNotificationsPermission() &&
+                !notificationPermissionDenied
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (missing.isNotEmpty()) {
+            permissionsLauncher.launch(missing.toTypedArray())
         }
     }
 
     private fun requestCameraPermission() {
-        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        permissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        } else {
+            openAppSettings()
+        }
     }
 
     private fun openAppSettings() {
@@ -103,4 +145,12 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.CAMERA,
         ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasPostNotificationsPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 }

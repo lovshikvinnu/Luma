@@ -19,7 +19,10 @@ data class MonitoringDecision(
  * 2. Screen off always stops monitoring (overrides Battery Saver allow policy).
  * 3. Battery Saver active with STOP_DURING_BATTERY_SAVER stops monitoring.
  * 4. Explicit user Stop prevents automatic restart.
- * 5. Continuous mode monitors when permitted; Manual mode requires an active manual session.
+ * 5. Fatal camera error stops monitoring until an explicit user Start/Stop action.
+ * 6. Manual mode requires an active manual session.
+ * 7. Background execution continues only if the camera foreground service is already running;
+ *    starting a new camera foreground service requires Luma to be in the foreground.
  */
 object MonitoringPolicyEngine {
 
@@ -43,22 +46,22 @@ object MonitoringPolicyEngine {
             return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.USER_STOPPED)
         }
 
-        if (!inputs.appInForeground) {
-            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.APP_IN_BACKGROUND)
+        if (inputs.cameraError) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.CAMERA_ERROR)
         }
 
-        return when (inputs.monitoringMode) {
-            MonitoringMode.CONTINUOUS -> {
-                MonitoringDecision(MonitoringStatus.MONITORING, StopReason.NONE)
-            }
-
-            MonitoringMode.MANUAL -> {
-                if (inputs.manualSessionActive) {
-                    MonitoringDecision(MonitoringStatus.MONITORING, StopReason.NONE)
-                } else {
-                    MonitoringDecision(MonitoringStatus.STOPPED, StopReason.MANUAL_MODE_REQUIRES_START)
-                }
-            }
+        if (inputs.monitoringMode == MonitoringMode.MANUAL && !inputs.manualSessionActive) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.MANUAL_MODE_REQUIRES_START)
         }
+
+        if (inputs.serviceStartBlocked) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.REQUIRES_APP_TO_RESUME)
+        }
+
+        if (!inputs.serviceRunning && !inputs.appInForeground) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.REQUIRES_APP_TO_RESUME)
+        }
+
+        return MonitoringDecision(MonitoringStatus.MONITORING, StopReason.NONE)
     }
 }
