@@ -19,6 +19,8 @@ class MonitoringPolicyEngineTest {
         userExplicitlyStopped: Boolean = false,
         manualSessionActive: Boolean = false,
         appInForeground: Boolean = true,
+        serviceRunning: Boolean = false,
+        serviceStartBlocked: Boolean = false,
     ) = MonitoringInputs(
         monitoringMode = monitoringMode,
         batterySaverPolicy = batterySaverPolicy,
@@ -28,6 +30,8 @@ class MonitoringPolicyEngineTest {
         userExplicitlyStopped = userExplicitlyStopped,
         manualSessionActive = manualSessionActive,
         appInForeground = appInForeground,
+        serviceRunning = serviceRunning,
+        serviceStartBlocked = serviceStartBlocked,
     )
 
     @Test
@@ -137,14 +141,39 @@ class MonitoringPolicyEngineTest {
     }
 
     @Test
-    fun backgroundStateStopsMonitoringInM2() {
+    fun backgroundWithoutRunningServiceRequiresAppToResume() {
         val decision = MonitoringPolicyEngine.evaluate(
             baseInputs(
                 monitoringMode = MonitoringMode.CONTINUOUS,
                 appInForeground = false,
+                serviceRunning = false,
             ),
         )
         assertEquals(MonitoringStatus.STOPPED, decision.status)
-        assertEquals(StopReason.APP_IN_BACKGROUND, decision.stopReason)
+        assertEquals(StopReason.REQUIRES_APP_TO_RESUME, decision.stopReason)
+    }
+
+    @Test
+    fun backgroundWithRunningServiceContinuesMonitoring() {
+        val continuousBg = MonitoringPolicyEngine.evaluate(
+            baseInputs(
+                monitoringMode = MonitoringMode.CONTINUOUS,
+                appInForeground = false,
+                serviceRunning = true,
+            ),
+        )
+        assertEquals(MonitoringStatus.MONITORING, continuousBg.status)
+        assertEquals(StopReason.NONE, continuousBg.stopReason)
+
+        val manualBg = MonitoringPolicyEngine.evaluate(
+            baseInputs(
+                monitoringMode = MonitoringMode.MANUAL,
+                manualSessionActive = true,
+                appInForeground = false,
+                serviceRunning = true,
+            ),
+        )
+        assertEquals(MonitoringStatus.MONITORING, manualBg.status)
+        assertEquals(StopReason.NONE, manualBg.stopReason)
     }
 }

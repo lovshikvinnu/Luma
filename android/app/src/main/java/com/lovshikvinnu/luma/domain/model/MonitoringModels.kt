@@ -23,7 +23,7 @@ enum class StopReason {
     BATTERY_SAVER,
     CAMERA_PERMISSION_MISSING,
     MANUAL_MODE_REQUIRES_START,
-    APP_IN_BACKGROUND,
+    REQUIRES_APP_TO_RESUME,
 }
 
 data class LumaSettings(
@@ -41,6 +41,8 @@ data class MonitoringInputs(
     val userExplicitlyStopped: Boolean,
     val manualSessionActive: Boolean,
     val appInForeground: Boolean = true,
+    val serviceRunning: Boolean = false,
+    val serviceStartBlocked: Boolean = false,
 )
 
 data class MonitoringState(

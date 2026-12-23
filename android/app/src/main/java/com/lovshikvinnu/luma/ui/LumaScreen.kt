@@ -226,7 +226,8 @@ fun LumaScreen(
 
             Text(
                 text = "Local processing only: no accounts, no cloud uploads, no analytics, and no recordings. " +
-                    "M2 monitors while Luma is open; background reminders and foreground service arrive in M3. Not a medical device.",
+                    "Camera monitoring runs in a foreground service while active and stops immediately on screen off. " +
+                    "Blink and 20-minute break reminders arrive in M3-B. Not a medical device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -268,14 +269,14 @@ private fun ModeOptionRow(
 }
 
 private fun formatStopReason(reason: StopReason): String = when (reason) {
-    StopReason.NONE -> "Active in-app blink monitoring."
+    StopReason.NONE -> "Active background blink monitoring."
     StopReason.NOT_STARTED -> "Monitoring has not been started."
     StopReason.USER_STOPPED -> "Stopped by user. Press Start Monitoring to resume."
     StopReason.SCREEN_OFF -> "Stopped while screen is off or locked."
     StopReason.BATTERY_SAVER -> "Stopped because Battery Saver is enabled."
     StopReason.CAMERA_PERMISSION_MISSING -> "Camera permission is required for blink monitoring."
     StopReason.MANUAL_MODE_REQUIRES_START -> "Manual mode active. Press Start Monitoring to begin."
-    StopReason.APP_IN_BACKGROUND -> "Stopped while Luma is in the background (M2 in-app mode)."
+    StopReason.REQUIRES_APP_TO_RESUME -> "Paused after stopping in background. Open Luma to resume."
 }
 
 private fun formatCameraStatus(status: CameraStatus): String = when (status) {

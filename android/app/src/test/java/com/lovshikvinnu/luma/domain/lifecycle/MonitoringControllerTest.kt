@@ -233,30 +233,56 @@ class MonitoringControllerTest {
     }
 
     @Test
-    fun backgroundingStopsMonitoringAndRespectsModeOnReturn() {
+    fun switchingToBackgroundContinuesWhenForegroundServiceIsRunning() {
         val continuous = controllerWithPermission(MonitoringMode.CONTINUOUS)
         continuous.onAppLaunched()
+        continuous.onServiceRunningChanged(true)
         assertEquals(MonitoringStatus.MONITORING, continuous.state.value.status)
 
         continuous.onAppForegroundChanged(false)
+        assertEquals(MonitoringStatus.MONITORING, continuous.state.value.status)
+
+        // Screen off stops monitoring and clears manual session; unlock in background requires app.
+        continuous.onScreenStateChanged(false)
+        continuous.onServiceRunningChanged(false)
         assertEquals(MonitoringStatus.STOPPED, continuous.state.value.status)
-        assertEquals(StopReason.APP_IN_BACKGROUND, continuous.state.value.stopReason)
+        assertEquals(StopReason.SCREEN_OFF, continuous.state.value.stopReason)
+
+        continuous.onScreenStateChanged(true)
+        assertEquals(MonitoringStatus.STOPPED, continuous.state.value.status)
+        assertEquals(StopReason.REQUIRES_APP_TO_RESUME, continuous.state.value.stopReason)
         assertFalse(continuous.state.value.inputs.userExplicitlyStopped)
 
+        // Returning to Luma resumes Continuous mode automatically.
         continuous.onAppForegroundChanged(true)
         assertEquals(MonitoringStatus.MONITORING, continuous.state.value.status)
 
-        // Manual mode must remain stopped when returning from background.
+        // Manual mode continues in background while service is running, and stays stopped after screen-off.
         val manual = controllerWithPermission(MonitoringMode.MANUAL)
         manual.onStartRequested()
+        manual.onServiceRunningChanged(true)
+        manual.onAppForegroundChanged(false)
         assertEquals(MonitoringStatus.MONITORING, manual.state.value.status)
 
-        manual.onAppForegroundChanged(false)
-        assertEquals(MonitoringStatus.STOPPED, manual.state.value.status)
-        assertEquals(StopReason.APP_IN_BACKGROUND, manual.state.value.stopReason)
-
+        manual.onScreenStateChanged(false)
+        manual.onServiceRunningChanged(false)
+        manual.onScreenStateChanged(true)
         manual.onAppForegroundChanged(true)
         assertEquals(MonitoringStatus.STOPPED, manual.state.value.status)
         assertEquals(StopReason.MANUAL_MODE_REQUIRES_START, manual.state.value.stopReason)
+    }
+
+    @Test
+    fun blockedServiceStartPreventsLoopUntilUserStartsOrForegrounds() {
+        val controller = controllerWithPermission(MonitoringMode.CONTINUOUS)
+        controller.onAppLaunched()
+        assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
+
+        controller.onServiceStartBlocked()
+        assertEquals(MonitoringStatus.STOPPED, controller.state.value.status)
+        assertEquals(StopReason.REQUIRES_APP_TO_RESUME, controller.state.value.stopReason)
+
+        controller.onStartRequested()
+        assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
     }
 }

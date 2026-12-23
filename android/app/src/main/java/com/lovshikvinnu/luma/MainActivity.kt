@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         LumaViewModel.Factory(
             settingsRepository = app.settingsRepository,
             monitoringController = app.monitoringController,
-            visionSnapshot = app.cameraMonitorController.snapshot,
+            visionSnapshot = app.visionStateStore.snapshot,
         )
     }
 
