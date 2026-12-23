@@ -277,6 +277,7 @@ private fun formatStopReason(reason: StopReason): String = when (reason) {
     StopReason.CAMERA_PERMISSION_MISSING -> "Camera permission is required for blink monitoring."
     StopReason.MANUAL_MODE_REQUIRES_START -> "Manual mode active. Press Start Monitoring to begin."
     StopReason.REQUIRES_APP_TO_RESUME -> "Paused after stopping in background. Open Luma to resume."
+    StopReason.CAMERA_ERROR -> "Stopped due to a camera error. Press Start Monitoring to retry."
 }
 
 private fun formatCameraStatus(status: CameraStatus): String = when (status) {

@@ -285,4 +285,31 @@ class MonitoringControllerTest {
         controller.onStartRequested()
         assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
     }
+
+    @Test
+    fun fatalCameraErrorStopsMonitoringUntilExplicitStart() {
+        val controller = controllerWithPermission(MonitoringMode.CONTINUOUS)
+        controller.onAppLaunched()
+        controller.onServiceRunningChanged(true)
+        assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
+
+        controller.onCameraError()
+        assertEquals(MonitoringStatus.STOPPED, controller.state.value.status)
+        assertEquals(StopReason.CAMERA_ERROR, controller.state.value.stopReason)
+        assertFalse(controller.state.value.inputs.serviceRunning)
+        assertTrue(controller.state.value.inputs.cameraError)
+
+        // Lifecycle transitions without explicit user Start must NOT clear cameraError.
+        controller.onAppForegroundChanged(false)
+        controller.onAppForegroundChanged(true)
+        controller.onScreenStateChanged(false)
+        controller.onScreenStateChanged(true)
+        assertEquals(MonitoringStatus.STOPPED, controller.state.value.status)
+        assertEquals(StopReason.CAMERA_ERROR, controller.state.value.stopReason)
+
+        // Intentional Start clears cameraError and allows retry.
+        controller.onStartRequested()
+        assertFalse(controller.state.value.inputs.cameraError)
+        assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
+    }
 }

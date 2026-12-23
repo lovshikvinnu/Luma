@@ -21,6 +21,7 @@ class MonitoringPolicyEngineTest {
         appInForeground: Boolean = true,
         serviceRunning: Boolean = false,
         serviceStartBlocked: Boolean = false,
+        cameraError: Boolean = false,
     ) = MonitoringInputs(
         monitoringMode = monitoringMode,
         batterySaverPolicy = batterySaverPolicy,
@@ -32,6 +33,7 @@ class MonitoringPolicyEngineTest {
         appInForeground = appInForeground,
         serviceRunning = serviceRunning,
         serviceStartBlocked = serviceStartBlocked,
+        cameraError = cameraError,
     )
 
     @Test
@@ -175,5 +177,18 @@ class MonitoringPolicyEngineTest {
         )
         assertEquals(MonitoringStatus.MONITORING, manualBg.status)
         assertEquals(StopReason.NONE, manualBg.stopReason)
+    }
+
+    @Test
+    fun fatalCameraErrorStopsContinuousModeEvenWhileForegrounded() {
+        val decision = MonitoringPolicyEngine.evaluate(
+            baseInputs(
+                monitoringMode = MonitoringMode.CONTINUOUS,
+                appInForeground = true,
+                cameraError = true,
+            ),
+        )
+        assertEquals(MonitoringStatus.STOPPED, decision.status)
+        assertEquals(StopReason.CAMERA_ERROR, decision.stopReason)
     }
 }

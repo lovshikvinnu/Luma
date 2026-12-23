@@ -85,6 +85,12 @@ class CameraMonitorController(
 
     fun stop() {
         runOnMainThread {
+            val currentStatus = _snapshot.value.cameraStatus
+            if (!activeSession &&
+                (currentStatus == CameraStatus.ERROR || currentStatus == CameraStatus.UNAVAILABLE)
+            ) {
+                return@runOnMainThread
+            }
             activeSession = false
             releaseResources(
                 VisionSnapshot(cameraStatus = CameraStatus.STOPPED),

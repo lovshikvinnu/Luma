@@ -10,6 +10,7 @@ import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.lovshikvinnu.luma.LumaApplication
+import com.lovshikvinnu.luma.domain.model.StopReason
 import com.lovshikvinnu.luma.domain.vision.CameraStatus
 import com.lovshikvinnu.luma.platform.camera.CameraMonitorController
 import com.lovshikvinnu.luma.platform.notifications.LumaNotificationHelper
@@ -31,6 +32,7 @@ class MonitoringForegroundService : Service() {
     private var cameraMonitorController: CameraMonitorController? = null
     private lateinit var notificationHelper: LumaNotificationHelper
     private lateinit var app: LumaApplication
+    private var terminatingWithError = false
 
     override fun onCreate() {
         super.onCreate()
@@ -40,10 +42,14 @@ class MonitoringForegroundService : Service() {
 
         serviceScope.launch {
             cameraMonitorController?.snapshot?.collect { snapshot ->
+                if (terminatingWithError) return@collect
+
                 app.visionStateStore.update(snapshot)
                 if (snapshot.cameraStatus == CameraStatus.ERROR ||
                     snapshot.cameraStatus == CameraStatus.UNAVAILABLE
                 ) {
+                    terminatingWithError = true
+                    app.monitoringController.onCameraError()
                     stopCameraAndSelf(preserveError = true)
                 }
             }
@@ -51,7 +57,7 @@ class MonitoringForegroundService : Service() {
 
         serviceScope.launch {
             app.monitoringController.state.collect { state ->
-                if (!state.isMonitoring && state.inputs.serviceRunning) {
+                if (!terminatingWithError && !state.isMonitoring && state.inputs.serviceRunning) {
                     stopCameraAndSelf(preserveError = false)
                 }
             }
@@ -61,6 +67,7 @@ class MonitoringForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_MONITORING -> {
+                terminatingWithError = false
                 cameraMonitorController?.stop()
                 app.onUserStoppedFromNotification()
                 stopCameraAndSelf(preserveError = false)
@@ -69,22 +76,30 @@ class MonitoringForegroundService : Service() {
             ACTION_START_MONITORING -> {
                 if (!promoteToForeground()) {
                     app.monitoringController.onServiceStartBlocked()
-                    stopCameraAndSelf(preserveError = false)
+                    stopCameraAndSelf(
+                        preserveError = app.monitoringController.state.value.stopReason == StopReason.CAMERA_ERROR,
+                    )
                     return START_NOT_STICKY
                 }
 
-                if (!app.monitoringController.state.value.isMonitoring) {
-                    stopCameraAndSelf(preserveError = false)
+                val currentState = app.monitoringController.state.value
+                if (!currentState.isMonitoring) {
+                    stopCameraAndSelf(
+                        preserveError = currentState.stopReason == StopReason.CAMERA_ERROR,
+                    )
                     return START_NOT_STICKY
                 }
 
+                terminatingWithError = false
                 app.visionStateStore.resetToStopped()
                 app.monitoringController.onServiceRunningChanged(true)
                 cameraMonitorController?.start()
             }
 
             else -> {
-                stopCameraAndSelf(preserveError = false)
+                stopCameraAndSelf(
+                    preserveError = app.monitoringController.state.value.stopReason == StopReason.CAMERA_ERROR,
+                )
             }
         }
         return START_NOT_STICKY

@@ -165,4 +165,41 @@ class MonitoringServiceCoordinatorTest {
         assertEquals(2, launcher.stopCalls)
         assertEquals(StopReason.CAMERA_PERMISSION_MISSING, controller.state.value.stopReason)
     }
+
+    @Test
+    fun fatalCameraErrorWhileForegroundedDoesNotRelaunchServiceUntilUserStarts() {
+        val controller = createController(MonitoringMode.CONTINUOUS)
+        val launcher = FakeLauncher()
+        val notifier = FakeResumeNotifier()
+        val coordinator = MonitoringServiceCoordinator(controller, launcher, notifier)
+
+        // Initial foreground launch starts service once.
+        coordinator.onStateChanged(controller.state.value)
+        controller.onServiceRunningChanged(true)
+        coordinator.onStateChanged(controller.state.value)
+        assertEquals(1, launcher.startCalls)
+
+        // Fatal camera error occurs while app is still foregrounded.
+        controller.onCameraError()
+        coordinator.onStateChanged(controller.state.value)
+
+        // Subsequent teardown serviceRunning=false and foreground transitions must NOT restart service.
+        controller.onServiceRunningChanged(false)
+        coordinator.onStateChanged(controller.state.value)
+        controller.onAppForegroundChanged(false)
+        coordinator.onStateChanged(controller.state.value)
+        controller.onAppForegroundChanged(true)
+        coordinator.onStateChanged(controller.state.value)
+
+        assertEquals(1, launcher.startCalls)
+        assertEquals(0, launcher.stopCalls)
+        assertFalse(notifier.visible)
+        assertEquals(StopReason.CAMERA_ERROR, controller.state.value.stopReason)
+
+        // Only an intentional user Start retries launching the service.
+        controller.onStartRequested()
+        coordinator.onStateChanged(controller.state.value)
+        assertEquals(2, launcher.startCalls)
+        assertEquals(MonitoringStatus.MONITORING, controller.state.value.status)
+    }
 }

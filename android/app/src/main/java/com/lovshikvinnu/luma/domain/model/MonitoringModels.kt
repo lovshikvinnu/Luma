@@ -24,6 +24,7 @@ enum class StopReason {
     CAMERA_PERMISSION_MISSING,
     MANUAL_MODE_REQUIRES_START,
     REQUIRES_APP_TO_RESUME,
+    CAMERA_ERROR,
 }
 
 data class LumaSettings(
@@ -43,6 +44,7 @@ data class MonitoringInputs(
     val appInForeground: Boolean = true,
     val serviceRunning: Boolean = false,
     val serviceStartBlocked: Boolean = false,
+    val cameraError: Boolean = false,
 )
 
 data class MonitoringState(

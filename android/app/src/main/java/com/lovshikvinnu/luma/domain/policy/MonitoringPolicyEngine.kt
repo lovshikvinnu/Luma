@@ -19,8 +19,9 @@ data class MonitoringDecision(
  * 2. Screen off always stops monitoring (overrides Battery Saver allow policy).
  * 3. Battery Saver active with STOP_DURING_BATTERY_SAVER stops monitoring.
  * 4. Explicit user Stop prevents automatic restart.
- * 5. Manual mode requires an active manual session.
- * 6. Background execution continues only if the camera foreground service is already running;
+ * 5. Fatal camera error stops monitoring until an explicit user Start/Stop action.
+ * 6. Manual mode requires an active manual session.
+ * 7. Background execution continues only if the camera foreground service is already running;
  *    starting a new camera foreground service requires Luma to be in the foreground.
  */
 object MonitoringPolicyEngine {
@@ -43,6 +44,10 @@ object MonitoringPolicyEngine {
 
         if (inputs.userExplicitlyStopped) {
             return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.USER_STOPPED)
+        }
+
+        if (inputs.cameraError) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.CAMERA_ERROR)
         }
 
         if (inputs.monitoringMode == MonitoringMode.MANUAL && !inputs.manualSessionActive) {

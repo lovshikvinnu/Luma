@@ -77,6 +77,7 @@ class MonitoringController(
                 userExplicitlyStopped = false,
                 manualSessionActive = true,
                 serviceStartBlocked = false,
+                cameraError = false,
             )
         }
     }
@@ -88,6 +89,7 @@ class MonitoringController(
                 userExplicitlyStopped = true,
                 manualSessionActive = false,
                 serviceStartBlocked = false,
+                cameraError = false,
             )
         }
     }
@@ -143,6 +145,20 @@ class MonitoringController(
                 serviceRunning = false,
                 serviceStartBlocked = true,
                 manualSessionActive = false,
+            )
+        }
+    }
+
+    /**
+     * Records a fatal camera initialization/runtime error atomically with service teardown
+     * so foreground policy does not automatically relaunch the service until an explicit user retry.
+     */
+    fun onCameraError() {
+        updateInputs { current ->
+            current.copy(
+                serviceRunning = false,
+                manualSessionActive = false,
+                cameraError = true,
             )
         }
     }
