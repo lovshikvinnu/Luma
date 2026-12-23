@@ -52,28 +52,133 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
             enableVibration(false)
         }
 
-        val blinkChannel = NotificationChannel(
-            CHANNEL_BLINK_REMINDERS,
-            "Blink reminders",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Gentle reminders when no blink has been detected."
-            setSound(null, null)
-            enableVibration(false)
+        val channelsToCreate = mutableListOf(statusChannel, alertsChannel)
+
+        migrateReminderChannel(
+            legacyId = LEGACY_CHANNEL_BLINK_REMINDERS,
+            v2Id = CHANNEL_BLINK_REMINDERS,
+            baseName = "Blink reminders",
+            channelDescription = "Gentle reminders when no blink has been detected.",
+            outChannels = channelsToCreate,
+        )
+
+        migrateReminderChannel(
+            legacyId = LEGACY_CHANNEL_SCREEN_BREAK_REMINDERS,
+            v2Id = CHANNEL_SCREEN_BREAK_REMINDERS,
+            baseName = "Screen-break reminders",
+            channelDescription = "20-minute active screen-time break reminders.",
+            outChannels = channelsToCreate,
+        )
+
+        notificationManager.createNotificationChannels(channelsToCreate)
+    }
+
+    private fun migrateReminderChannel(
+        legacyId: String,
+        v2Id: String,
+        baseName: String,
+        channelDescription: String,
+        outChannels: MutableList<NotificationChannel>,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+
+        val legacy = notificationManager.getNotificationChannel(legacyId)
+        val existingV2 = notificationManager.getNotificationChannel(v2Id)
+        val legacySnapshot = legacy?.toSnapshot()
+        val plan = ReminderChannelMigrationPolicy.plan(
+            baseName = baseName,
+            legacy = legacySnapshot,
+        )
+
+        if (existingV2 == null) {
+            val v2Channel = NotificationChannel(v2Id, baseName, plan.targetImportance).apply {
+                description = channelDescription
+                if (plan.preserveLegacyAudioAndAttributes && legacy != null) {
+                    setSound(legacy.sound, legacy.audioAttributes)
+                } else {
+                    setSound(null, null)
+                }
+                enableVibration(plan.enableVibration)
+                if (plan.copyVibrationPattern && legacy != null) {
+                    vibrationPattern = legacy.vibrationPattern
+                }
+                if (plan.enableLights) {
+                    enableLights(true)
+                    lightColor = plan.lightColor
+                }
+                if (plan.bypassDnd) {
+                    setBypassDnd(true)
+                }
+                plan.lockscreenVisibility?.let { visibility ->
+                    lockscreenVisibility = visibility
+                }
+                setShowBadge(plan.showBadge)
+            }
+            outChannels.add(v2Channel)
+        } else {
+            // Channel already exists; update only metadata without overriding user settings.
+            val v2Metadata = NotificationChannel(
+                v2Id,
+                baseName,
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = channelDescription
+                setSound(null, null)
+                enableVibration(false)
+            }
+            outChannels.add(v2Metadata)
         }
 
-        val breakChannel = NotificationChannel(
-            CHANNEL_SCREEN_BREAK_REMINDERS,
-            "Screen-break reminders",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "20-minute active screen-time break reminders."
-            setSound(null, null)
-            enableVibration(false)
+        if (legacy != null && plan.updatedLegacyName != null) {
+            val relabeledLegacy = NotificationChannel(
+                legacy.id,
+                plan.updatedLegacyName,
+                legacy.importance,
+            ).apply {
+                description = legacy.description
+                setSound(legacy.sound, legacy.audioAttributes)
+                enableVibration(legacy.shouldVibrate())
+                if (legacy.vibrationPattern != null) {
+                    vibrationPattern = legacy.vibrationPattern
+                }
+                enableLights(legacy.shouldShowLights())
+                lightColor = legacy.lightColor
+                setBypassDnd(legacy.canBypassDnd())
+                if (legacy.lockscreenVisibility != CHANNEL_VISIBILITY_NO_OVERRIDE) {
+                    lockscreenVisibility = legacy.lockscreenVisibility
+                }
+                setShowBadge(legacy.canShowBadge())
+            }
+            outChannels.add(relabeledLegacy)
         }
+    }
 
-        notificationManager.createNotificationChannels(
-            listOf(statusChannel, alertsChannel, blinkChannel, breakChannel),
+    private fun NotificationChannel.toSnapshot(): LegacyChannelSnapshot {
+        val userSetImp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            hasUserSetImportance()
+        } else {
+            importance != NotificationManager.IMPORTANCE_DEFAULT
+        }
+        val userSetSnd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            hasUserSetSound()
+        } else {
+            sound != null
+        }
+        return LegacyChannelSnapshot(
+            id = id,
+            name = name?.toString().orEmpty(),
+            description = description,
+            importance = importance,
+            userSetImportance = userSetImp,
+            userSetSound = userSetSnd,
+            hasCustomSound = sound != null,
+            vibrationEnabled = shouldVibrate(),
+            hasVibrationPattern = vibrationPattern != null,
+            showLights = shouldShowLights(),
+            lightColor = lightColor,
+            bypassDnd = canBypassDnd(),
+            lockscreenVisibility = lockscreenVisibility,
+            showBadge = canShowBadge(),
         )
     }
 
@@ -139,6 +244,7 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
             .setSmallIcon(R.drawable.ic_notification_eye)
             .setContentTitle("Time to blink")
             .setContentText(event.message)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -168,6 +274,7 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
             .setContentTitle(event.title)
             .setContentText(event.message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -230,8 +337,10 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
     companion object {
         const val CHANNEL_MONITORING_STATUS = "luma_monitoring_status"
         const val CHANNEL_MONITORING_ALERTS = "luma_monitoring_alerts"
-        const val CHANNEL_BLINK_REMINDERS = "luma_blink_reminders"
-        const val CHANNEL_SCREEN_BREAK_REMINDERS = "luma_screen_break_reminders"
+        const val LEGACY_CHANNEL_BLINK_REMINDERS = "luma_blink_reminders"
+        const val LEGACY_CHANNEL_SCREEN_BREAK_REMINDERS = "luma_screen_break_reminders"
+        const val CHANNEL_BLINK_REMINDERS = "luma_blink_reminders_v2"
+        const val CHANNEL_SCREEN_BREAK_REMINDERS = "luma_screen_break_reminders_v2"
 
         const val NOTIFICATION_ID_ONGOING = 1001
         const val NOTIFICATION_ID_BLINK_REMINDER = 1002
