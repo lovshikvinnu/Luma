@@ -1,6 +1,21 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+        keystorePropertiesFile.inputStream().use(::load)
+    }
+}
+
+fun resolveReleaseKeystoreFile(storePath: String): File {
+    val candidate = File(storePath)
+    return if (candidate.isAbsolute) candidate else rootProject.file(storePath)
 }
 
 android {
@@ -11,15 +26,30 @@ android {
         applicationId = "com.lovshikvinnu.luma"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0-rc1"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val requiredKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            if (keystorePropertiesFile.isFile &&
+                requiredKeys.none { keystoreProperties.getProperty(it).isNullOrBlank() }
+            ) {
+                storeFile = resolveReleaseKeystoreFile(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -61,6 +91,38 @@ val verifyFaceLandmarkerModel = tasks.register("verifyFaceLandmarkerModel") {
 
 tasks.named("preBuild") {
     dependsOn(verifyFaceLandmarkerModel)
+}
+
+gradle.taskGraph.whenReady {
+    val buildingRelease = allTasks.any { task ->
+        task.project == project &&
+            task.name.contains("Release") &&
+            (task.name.startsWith("assemble") ||
+                task.name.startsWith("package") ||
+                task.name.startsWith("bundle") ||
+                task.name.startsWith("validateSigning"))
+    }
+    if (buildingRelease) {
+        if (!keystorePropertiesFile.isFile) {
+            throw GradleException(
+                "Missing release signing config at ${keystorePropertiesFile.absolutePath}. " +
+                    "Provide android/keystore.properties with storeFile, storePassword, keyAlias, and keyPassword.",
+            )
+        }
+        val requiredKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        val missingKeys = requiredKeys.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+        if (missingKeys.isNotEmpty()) {
+            throw GradleException(
+                "android/keystore.properties is missing required keys: ${missingKeys.joinToString(", ")}",
+            )
+        }
+        val resolvedStore = resolveReleaseKeystoreFile(keystoreProperties.getProperty("storeFile"))
+        if (!resolvedStore.isFile) {
+            throw GradleException(
+                "Release keystore file not found at ${resolvedStore.absolutePath}",
+            )
+        }
+    }
 }
 
 dependencies {
