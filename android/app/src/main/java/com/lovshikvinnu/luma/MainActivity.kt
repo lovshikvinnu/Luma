@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -99,7 +100,7 @@ class MainActivity : ComponentActivity() {
         if (hasPostNotificationsPermission()) {
             notificationPermissionDenied = false
         }
-        app.reminderCoordinator.refreshNotificationPermissionState()
+        app.reminderCoordinator.refreshUiState(SystemClock.elapsedRealtime() / 1000.0)
     }
 
     private fun handleStartRequested() {

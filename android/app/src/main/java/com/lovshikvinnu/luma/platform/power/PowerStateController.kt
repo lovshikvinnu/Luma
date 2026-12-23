@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import com.lovshikvinnu.luma.platform.diagnostics.LumaDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,9 @@ class PowerStateController(private val context: Context) {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
-                _isBatterySaverActive.value = powerManager.isPowerSaveMode
+                val active = powerManager.isPowerSaveMode
+                _isBatterySaverActive.value = active
+                LumaDiagnostics.i("LumaPower", "Broadcast ACTION_POWER_SAVE_MODE_CHANGED -> active=$active")
             }
         }
     }

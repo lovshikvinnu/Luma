@@ -5,6 +5,7 @@ import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
 
 interface ReminderNotifier {
     fun canPostNotifications(): Boolean
@@ -34,6 +35,7 @@ class ReminderNotificationCoordinator(
     private val screenBreakTracker: ScreenBreakTracker,
     private val notifier: ReminderNotifier,
     private val onPersistScreenBreakAccumulated: (Double) -> Unit = {},
+    private val debugLog: (String) -> Unit = {},
 ) {
     private val _uiState = MutableStateFlow(
         ReminderUiState(notificationsEnabled = notifier.canPostNotifications()),
@@ -58,9 +60,85 @@ class ReminderNotificationCoordinator(
         lastObservedTotalBlinks = 0
         blinkReminderActive = false
         reminderEngine.reset()
+        screenBreakTracker.reset()
         screenBreakTracker.restoreAccumulated(restoredAccumulatedS)
         lastCheckpointAccumulatedS = screenBreakTracker.accumulatedActiveS
+        debugLog(
+            "startSession restoredS=${formatSec(screenBreakTracker.accumulatedActiveS)} nowS=${formatSec(nowS)}",
+        )
         publishState()
+    }
+
+    fun startScreenBreakTracking(nowS: Double) {
+        if (screenBreakTracker.isRunning) return
+        screenBreakTracker.start(nowS)
+        debugLog(
+            "screenBreak started nowS=${formatSec(nowS)} accS=${formatSec(screenBreakTracker.accumulatedActiveS)}",
+        )
+        publishState(nowS = nowS)
+    }
+
+    fun pauseScreenBreakTracking(nowS: Double) {
+        if (!screenBreakTracker.isRunning) return
+        screenBreakTracker.pause(nowS)
+        persistScreenBreakIfNeeded(force = true)
+        debugLog("screenBreak paused accS=${formatSec(screenBreakTracker.accumulatedActiveS)}")
+        publishState()
+    }
+
+    fun refreshUiState(nowS: Double) {
+        val notificationsEnabled = notifier.canPostNotifications()
+        if (!notificationsEnabled && (blinkReminderActive || screenBreakReminderActive)) {
+            blinkReminderActive = false
+            screenBreakReminderActive = false
+        }
+        publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
+    }
+
+    fun checkpointScreenBreak(
+        nowS: Double,
+        forcePersist: Boolean = false,
+    ): ScreenBreakEvent? {
+        val notificationsEnabled = notifier.canPostNotifications()
+        if (!notificationsEnabled && (blinkReminderActive || screenBreakReminderActive)) {
+            blinkReminderActive = false
+            screenBreakReminderActive = false
+        }
+
+        if (!screenBreakTracker.isRunning) {
+            if (forcePersist) {
+                persistScreenBreakIfNeeded(force = true)
+            }
+            publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
+            return null
+        }
+
+        val event = screenBreakTracker.tick(nowS)
+        if (event != null) {
+            handleScreenBreakTriggered(event, notificationsEnabled)
+            persistScreenBreakIfNeeded(force = true)
+        } else {
+            val currentAcc = screenBreakTracker.accumulatedActiveS
+            if (forcePersist || currentAcc - lastCheckpointAccumulatedS >= CHECKPOINT_INTERVAL_S) {
+                persistScreenBreakIfNeeded(force = true)
+                debugLog("screenBreak checkpoint accS=${formatSec(currentAcc)} forced=$forcePersist")
+            }
+        }
+        publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
+        return event
+    }
+
+    fun nextCheckpointOrTriggerDelayMs(
+        nowS: Double,
+        checkpointIntervalS: Double = CHECKPOINT_INTERVAL_S,
+    ): Long? {
+        if (!screenBreakTracker.isRunning || !screenBreakTracker.enabled) return null
+        val currentAcc = screenBreakTracker.currentAccumulatedSeconds(nowS)
+        val remainingToTriggerS = screenBreakTracker.remainingSeconds(nowS)
+        val elapsedSinceCheckpointS = (currentAcc - lastCheckpointAccumulatedS).coerceAtLeast(0.0)
+        val remainingToCheckpointS = (checkpointIntervalS - elapsedSinceCheckpointS).coerceAtLeast(1.0)
+        val waitS = minOf(remainingToTriggerS, remainingToCheckpointS)
+        return (waitS * 1000.0).toLong().coerceAtLeast(1L)
     }
 
     fun onVisionSnapshot(snapshot: VisionSnapshot, nowS: Double) {
@@ -71,25 +149,13 @@ class ReminderNotificationCoordinator(
         }
 
         if (snapshot.cameraStatus != CameraStatus.ACTIVE) {
-            if (screenBreakTracker.isRunning) {
-                screenBreakTracker.pause(nowS)
-                persistScreenBreakIfNeeded(force = true)
-            }
+            pauseScreenBreakTracking(nowS)
             publishState(notificationsEnabled = notificationsEnabled)
             return
         }
 
         if (!screenBreakTracker.isRunning) {
-            screenBreakTracker.start(nowS)
-        } else {
-            // Checkpoint persisted accumulated time roughly every 60s without extra timers.
-            val currentAcc = screenBreakTracker.currentAccumulatedSeconds(nowS)
-            if (currentAcc - lastCheckpointAccumulatedS >= CHECKPOINT_INTERVAL_S) {
-                screenBreakTracker.tick(nowS)?.let { event ->
-                    handleScreenBreakTriggered(event, notificationsEnabled)
-                }
-                persistScreenBreakIfNeeded(force = true)
-            }
+            startScreenBreakTracking(nowS)
         }
 
         val blinkOccurred = snapshot.totalBlinks > lastObservedTotalBlinks
@@ -99,6 +165,7 @@ class ReminderNotificationCoordinator(
             if (blinkReminderActive) {
                 notifier.cancelBlinkReminder()
                 blinkReminderActive = false
+                debugLog("blinkReminder cancelled by validated blink totalBlinks=${snapshot.totalBlinks}")
             }
             publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
             return
@@ -113,22 +180,17 @@ class ReminderNotificationCoordinator(
             if (event != null && notificationsEnabled) {
                 val posted = notifier.showBlinkReminder(event)
                 blinkReminderActive = posted
+                debugLog(
+                    "blinkReminder evaluated elapsedS=${formatSec(event.elapsedWithoutBlinkS)} posted=$posted",
+                )
             }
         }
 
         publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
     }
 
-    fun evaluateScreenBreak(nowS: Double): ScreenBreakEvent? {
-        val notificationsEnabled = notifier.canPostNotifications()
-        val event = screenBreakTracker.tick(nowS)
-        if (event != null) {
-            handleScreenBreakTriggered(event, notificationsEnabled)
-            persistScreenBreakIfNeeded(force = true)
-        }
-        publishState(notificationsEnabled = notificationsEnabled, nowS = nowS)
-        return event
-    }
+    fun evaluateScreenBreak(nowS: Double): ScreenBreakEvent? =
+        checkpointScreenBreak(nowS = nowS, forcePersist = false)
 
     fun remainingScreenBreakDelayMs(nowS: Double): Long? {
         if (!screenBreakTracker.isRunning || !screenBreakTracker.enabled) return null
@@ -139,12 +201,14 @@ class ReminderNotificationCoordinator(
     fun onBlinkReminderDismissed() {
         notifier.cancelBlinkReminder()
         blinkReminderActive = false
+        debugLog("blinkReminder manually dismissed")
         publishState()
     }
 
     fun onScreenBreakReminderDismissed() {
         notifier.cancelScreenBreakReminder()
         screenBreakReminderActive = false
+        debugLog("screenBreakReminder manually dismissed")
         publishState()
     }
 
@@ -159,6 +223,7 @@ class ReminderNotificationCoordinator(
         }
         reminderEngine.reset()
         lastObservedTotalBlinks = 0
+        debugLog("stopSession persistedS=${formatSec(screenBreakTracker.accumulatedActiveS)}")
         publishState()
     }
 
@@ -171,6 +236,9 @@ class ReminderNotificationCoordinator(
             if (posted) {
                 screenBreakReminderActive = true
             }
+            debugLog("screenBreak triggered accS=${formatSec(event.accumulatedActiveS)} posted=$posted")
+        } else {
+            debugLog("screenBreak triggered accS=${formatSec(event.accumulatedActiveS)} notificationsDisabled")
         }
     }
 
@@ -198,6 +266,8 @@ class ReminderNotificationCoordinator(
             accumulatedScreenBreakS = acc,
         )
     }
+
+    private fun formatSec(value: Double): String = String.format(Locale.US, "%.1f", value)
 
     companion object {
         internal const val CHECKPOINT_INTERVAL_S = 60.0

@@ -190,4 +190,79 @@ class ReminderNotificationCoordinatorTest {
         assertFalse(coordinator.uiState.value.blinkReminderActive)
         assertFalse(coordinator.uiState.value.screenBreakReminderActive)
     }
+
+    @Test
+    fun screenBreakProgressesAndPersistsWithoutVisionSnapshotsAndRefreshesOnReconnect() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        val persistedValues = mutableListOf<Double>()
+        val coordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { persistedValues.add(it) },
+        )
+
+        coordinator.startSession(restoredAccumulatedS = 0.0, nowS = 100.0)
+        coordinator.startScreenBreakTracking(nowS = 100.0)
+        // Idempotent repeat call must not reset or double count.
+        coordinator.startScreenBreakTracking(nowS = 100.0)
+
+        // Simulate MainActivity reconnecting after 42.5s -> UI state refreshes without checkpointing yet.
+        coordinator.refreshUiState(nowS = 142.5)
+        assertEquals(42.5, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+        assertTrue(persistedValues.isEmpty())
+
+        // Periodic 60s checkpoint advances and persists cleanly without any onVisionSnapshot call.
+        assertNull(coordinator.checkpointScreenBreak(nowS = 160.0))
+        assertEquals(60.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+        assertEquals(60.0, persistedValues.last(), 1e-9)
+
+        // Advance to 1200s total active time -> triggers screen break cleanly.
+        val triggerEvent = coordinator.checkpointScreenBreak(nowS = 1300.0)
+        assertEquals(1200.0, triggerEvent?.accumulatedActiveS ?: -1.0, 1e-9)
+        assertEquals(1, notifier.breakShownCount)
+        assertTrue(coordinator.uiState.value.screenBreakReminderActive)
+        assertEquals(0.0, persistedValues.last(), 1e-9)
+    }
+
+    @Test
+    fun pauseResumeAndRestorationAvoidDoubleCounting() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        val persisted = mutableListOf<Double>()
+
+        val firstCoordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { persisted.add(it) },
+        )
+        firstCoordinator.startSession(restoredAccumulatedS = 0.0, nowS = 10.0)
+        firstCoordinator.startScreenBreakTracking(nowS = 10.0)
+        firstCoordinator.pauseScreenBreakTracking(nowS = 260.0)
+        assertEquals(250.0, persisted.last(), 1e-9)
+        // Re-pausing while already paused must be a no-op.
+        firstCoordinator.pauseScreenBreakTracking(nowS = 500.0)
+        assertEquals(250.0, firstCoordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+
+        // Recreate coordinator/service at a later monotonic timestamp and restore accumulated 250s.
+        val restoredPersisted = mutableListOf<Double>()
+        val recreatedCoordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { restoredPersisted.add(it) },
+        )
+        recreatedCoordinator.startSession(restoredAccumulatedS = persisted.last(), nowS = 10_000.0)
+        recreatedCoordinator.startScreenBreakTracking(nowS = 10_000.0)
+
+        recreatedCoordinator.refreshUiState(nowS = 10_949.0)
+        assertEquals(1199.0, recreatedCoordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+        assertNull(recreatedCoordinator.checkpointScreenBreak(nowS = 10_949.0))
+        assertEquals(0, notifier.breakShownCount)
+
+        val breakEvent = recreatedCoordinator.checkpointScreenBreak(nowS = 10_950.0)
+        assertEquals(1200.0, breakEvent?.accumulatedActiveS ?: -1.0, 1e-9)
+        assertEquals(1, notifier.breakShownCount)
+        assertEquals(0.0, restoredPersisted.last(), 1e-9)
+    }
 }

@@ -17,6 +17,7 @@ import com.lovshikvinnu.luma.R
 import com.lovshikvinnu.luma.domain.reminder.ReminderEvent
 import com.lovshikvinnu.luma.domain.reminder.ReminderNotifier
 import com.lovshikvinnu.luma.domain.reminder.ScreenBreakEvent
+import com.lovshikvinnu.luma.platform.diagnostics.LumaDiagnostics
 import com.lovshikvinnu.luma.platform.service.MonitoringForegroundService
 
 interface ResumeFallbackNotifier {
@@ -253,11 +254,14 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
             .addAction(0, "Dismiss", dismissIntent)
             .build()
 
-        return notifySafely(NOTIFICATION_ID_BLINK_REMINDER, notification)
+        return notifySafely(NOTIFICATION_ID_BLINK_REMINDER, notification).also { posted ->
+            LumaDiagnostics.i("LumaNotif", "showBlinkReminder posted=$posted")
+        }
     }
 
     override fun cancelBlinkReminder() {
         notificationManager.cancel(NOTIFICATION_ID_BLINK_REMINDER)
+        LumaDiagnostics.d("LumaNotif", "cancelBlinkReminder")
     }
 
     override fun showScreenBreakReminder(event: ScreenBreakEvent): Boolean {
@@ -283,11 +287,14 @@ class LumaNotificationHelper(context: Context) : ResumeFallbackNotifier, Reminde
             .addAction(0, "Dismiss", dismissIntent)
             .build()
 
-        return notifySafely(NOTIFICATION_ID_SCREEN_BREAK_REMINDER, notification)
+        return notifySafely(NOTIFICATION_ID_SCREEN_BREAK_REMINDER, notification).also { posted ->
+            LumaDiagnostics.i("LumaNotif", "showScreenBreakReminder posted=$posted")
+        }
     }
 
     override fun cancelScreenBreakReminder() {
         notificationManager.cancel(NOTIFICATION_ID_SCREEN_BREAK_REMINDER)
+        LumaDiagnostics.d("LumaNotif", "cancelScreenBreakReminder")
     }
 
     override fun canPostNotifications(): Boolean {

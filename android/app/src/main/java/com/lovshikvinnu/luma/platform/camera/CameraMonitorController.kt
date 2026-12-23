@@ -16,6 +16,7 @@ import androidx.lifecycle.LifecycleRegistry
 import com.lovshikvinnu.luma.domain.vision.CameraStatus
 import com.lovshikvinnu.luma.domain.vision.VisionConfig
 import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
+import com.lovshikvinnu.luma.platform.diagnostics.LumaDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,7 @@ class CameraMonitorController(
         runOnMainThread {
             if (activeSession) return@runOnMainThread
             activeSession = true
+            LumaDiagnostics.i("LumaCamera", "start requested")
             _snapshot.value = VisionSnapshot(cameraStatus = CameraStatus.STARTING)
 
             val providerFuture = ProcessCameraProvider.getInstance(appContext)
@@ -92,6 +94,7 @@ class CameraMonitorController(
                 return@runOnMainThread
             }
             activeSession = false
+            LumaDiagnostics.i("LumaCamera", "stop requested")
             releaseResources(
                 VisionSnapshot(cameraStatus = CameraStatus.STOPPED),
             )
@@ -178,6 +181,7 @@ class CameraMonitorController(
             landmarkerRunner = runner
             analyzer = frameAnalyzer
             analysisExecutor = executor
+            LumaDiagnostics.i("LumaCamera", "CameraX ImageAnalysis bound ${config.targetWidth}x${config.targetHeight}")
             _snapshot.value = VisionSnapshot(cameraStatus = CameraStatus.ACTIVE)
         } catch (t: Throwable) {
             analysis.clearAnalyzer()
@@ -195,6 +199,7 @@ class CameraMonitorController(
 
     private fun failAndRelease(status: CameraStatus, message: String) {
         runOnMainThread {
+            LumaDiagnostics.w("LumaCamera", "failAndRelease status=$status msg=$message")
             activeSession = false
             releaseResources(
                 VisionSnapshot(
