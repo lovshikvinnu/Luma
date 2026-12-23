@@ -2,7 +2,19 @@
 
 All notable changes to Luma are documented in this file.
 
-## [1.0.0] — 2026-12-22
+## [Android 1.0.0] — 2026-12-24 (`android-v1.0.0`)
+
+### Added
+- **Native Android companion (`Luma-Android-v1.0.0.apk`):** Built with Kotlin, Jetpack Compose Material 3 (`Home` & `Settings` tabs), CameraX, MediaPipe Face Landmarker, and DataStore Preferences (`minSdk = 26`, `targetSdk = 36`, `versionCode = 2`, `versionName = "1.0.0"`).
+- **Privacy & offline guarantees:** Strictly local in-memory frame processing with `INTERNET` and `ACCESS_NETWORK_STATE` permissions removed from the manifest and no video recording or uploads.
+- **Background camera Foreground Service:** Uses a properly declared `camera` foreground service with ongoing status notification and explicit Stop action, releasing the camera immediately on screen-off, lock, user Stop, or permission loss.
+- **Monitoring & Battery Saver policies:** Supports **Continuous** and **Manual** monitoring modes, persisted explicit-Stop behaviour across process recreation, and user-selectable **Battery Saver** stop/allow policies.
+- **Configurable blink & screen-break reminders:** Live-configurable blink inactivity threshold (`5–120 s`, `15 s` default, `10s–60s` presets) and cooldown (`10–300 s`, `30 s` default), plus an independent enable/disable 20-minute screen-break reminder using silent high-priority notifications (`luma_blink_reminders_v2`, `luma_screen_break_reminders_v2`).
+- **Branding & adaptive icons:** Minimalist Material 3 calm sage-teal UI with adaptive and monochrome Android 13+ launcher icons.
+
+---
+
+## [Windows 1.0.0] — 2026-12-22 (`v1.0.0`)
 
 ### Added
 - **Standalone Windows executable (`Luma.exe`):** Packaged via PyInstaller (`--onedir`, `--windowed`) with bundled Python 3.12, PySide6, OpenCV, MediaPipe, and `face_landmarker.task`.
