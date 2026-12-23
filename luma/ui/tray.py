@@ -39,6 +39,9 @@ class LumaTrayController(QObject):
         self._tray_factory = tray_factory or QSystemTrayIcon
         self._tray: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
+        self._icon_cache: dict[str, Any] = {}
+        self._last_icon_state: str | None = None
+        self._last_tooltip: str | None = None
 
         self._open_action: QAction | None = None
         self._show_widget_action: QAction | None = None
@@ -109,8 +112,10 @@ class LumaTrayController(QObject):
         self._exit_action.triggered.connect(self.exit_requested.emit)
         menu.addAction(self._exit_action)
 
-        tray = self._tray_factory(build_luma_icon("idle"), self)
+        tray = self._tray_factory(self._get_icon("idle"), self)
         tray.setToolTip("Luma — Idle")
+        self._last_icon_state = "idle"
+        self._last_tooltip = "Luma — Idle"
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_activated)
         tray.show()
@@ -127,6 +132,13 @@ class LumaTrayController(QObject):
         ):
             self.open_dashboard_requested.emit()
 
+    def _get_icon(self, icon_state: str) -> Any:
+        icon = self._icon_cache.get(icon_state)
+        if icon is None:
+            icon = build_luma_icon(icon_state)
+            self._icon_cache[icon_state] = icon
+        return icon
+
     def update_state(
         self,
         *,
@@ -136,19 +148,26 @@ class LumaTrayController(QObject):
         tooltip: str,
         icon_state: str = "idle",
     ) -> None:
-        """Update menu item labels/enabled states, icon accent, and tooltip."""
+        """Update menu item labels/enabled states, icon accent, and tooltip only when changed."""
         if self._toggle_monitoring_action is not None:
-            self._toggle_monitoring_action.setText(
-                "Stop Monitoring" if monitoring_running else "Start Monitoring"
-            )
+            label = "Stop Monitoring" if monitoring_running else "Start Monitoring"
+            if self._toggle_monitoring_action.text() != label:
+                self._toggle_monitoring_action.setText(label)
         if self._show_widget_action is not None:
-            self._show_widget_action.setEnabled(widget_enabled and not widget_visible)
+            want_show = widget_enabled and not widget_visible
+            if self._show_widget_action.isEnabled() != want_show:
+                self._show_widget_action.setEnabled(want_show)
         if self._hide_widget_action is not None:
-            self._hide_widget_action.setEnabled(widget_visible)
+            if self._hide_widget_action.isEnabled() != widget_visible:
+                self._hide_widget_action.setEnabled(widget_visible)
 
         if self._tray is not None:
-            self._tray.setToolTip(tooltip)
-            self._tray.setIcon(build_luma_icon(icon_state))
+            if tooltip != self._last_tooltip:
+                self._tray.setToolTip(tooltip)
+                self._last_tooltip = tooltip
+            if icon_state != self._last_icon_state:
+                self._tray.setIcon(self._get_icon(icon_state))
+                self._last_icon_state = icon_state
 
     def hide(self) -> None:
         """Hide and clean up the system tray icon."""

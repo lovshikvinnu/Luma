@@ -12,11 +12,13 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from luma.config import AppConfig, DEFAULT_CONFIG_PATH, save_config
-from luma.models import BlinkEvent, CameraStatus, MonitoringSnapshot, MonitoringStatus
+from luma.core.screen_break import SCREEN_BREAK_INTERVAL_SECONDS, ScreenBreakTracker
+from luma.models import BlinkEvent, CameraStatus, MonitoringSnapshot, MonitoringStatus, ScreenBreakEvent
 from luma.platform.lifecycle import WindowsLifecycleMonitor
 from luma.ui.floating_widget import FloatingWidget
 from luma.ui.main_window import MainWindow
 from luma.ui.reminder_notification import ReminderNotification
+from luma.ui.screen_break_notification import ScreenBreakNotification
 from luma.ui.settings_dialog import SettingsDialog
 from luma.ui.tray import LumaTrayController
 from luma.workers.monitoring_worker import MonitoringWorker
@@ -57,6 +59,7 @@ class LumaController(QObject):
     snapshot_updated = Signal(object)  # MonitoringSnapshot
     reminder_triggered = Signal(object)  # ReminderEvent
     blink_detected = Signal(object)  # BlinkEvent
+    screen_break_triggered = Signal(object)  # ScreenBreakEvent
 
     def __init__(
         self,
@@ -69,6 +72,8 @@ class LumaController(QObject):
         resume_delay_ms: int = _DEFAULT_RESUME_DELAY_MS,
         shutdown_timeout_ms: int = _DEFAULT_SHUTDOWN_TIMEOUT_MS,
         notification_animation_ms: int = 180,
+        screen_break_interval_s: float = SCREEN_BREAK_INTERVAL_SECONDS,
+        instance_guard: Any = None,
         quit_on_exit: bool = True,
         parent: QObject | None = None,
     ) -> None:
@@ -77,11 +82,13 @@ class LumaController(QObject):
         self._config_path = config_path
         self._worker_factory = worker_factory or (lambda cfg: MonitoringWorker(cfg, parent=self))
         self._shutdown_timeout_ms = shutdown_timeout_ms
+        self._instance_guard = instance_guard
         self._quit_on_exit = quit_on_exit
 
         self._worker: Any = None
         self._latest_snapshot = _idle_snapshot()
         self._latest_blink_ts: float | None = None
+        self._last_break_offset: int | None = None
         self._shutting_down = False
         self._resume_after_unlock = False
         self._resume_after_sleep = False
@@ -91,6 +98,15 @@ class LumaController(QObject):
         self._resume_timer.setSingleShot(True)
         self._resume_timer.setInterval(resume_delay_ms)
         self._resume_timer.timeout.connect(self._attempt_resume_monitoring)
+
+        # Independent 20-minute screen-break timer
+        self.screen_break_tracker = ScreenBreakTracker(
+            enabled=config.preferences.screen_break_reminder_enabled,
+            interval_seconds=screen_break_interval_s,
+        )
+        self._screen_break_timer = QTimer(self)
+        self._screen_break_timer.setInterval(1000)
+        self._screen_break_timer.timeout.connect(self.tick_screen_break)
 
         # Build UI surfaces (none own workers or cameras)
         self.dashboard = MainWindow(config)
@@ -107,6 +123,9 @@ class LumaController(QObject):
             initial_pos=initial_pos,
         )
         self.reminder_notification = ReminderNotification(
+            animation_duration_ms=notification_animation_ms,
+        )
+        self.screen_break_notification = ScreenBreakNotification(
             animation_duration_ms=notification_animation_ms,
         )
         self.tray = tray_controller or LumaTrayController(parent=self)
@@ -173,9 +192,12 @@ class LumaController(QObject):
         # Broadcast snapshots, reminders, and authoritative blinks strictly via Qt signals
         self.snapshot_updated.connect(self.dashboard.apply_snapshot)
         self.snapshot_updated.connect(self.floating_widget.apply_snapshot)
-        self.reminder_triggered.connect(self.reminder_notification.show_notification)
-        self.blink_detected.connect(self.reminder_notification.dismiss_on_blink)
+        self.reminder_triggered.connect(self._show_blink_reminder)
+        self.blink_detected.connect(self._handle_blink_dismissal)
         self.blink_detected.connect(self.dashboard.clear_reminder_on_blink)
+        self.screen_break_triggered.connect(self._show_screen_break_reminder)
+        self.reminder_notification.dismissed.connect(self._reposition_notifications)
+        self.screen_break_notification.dismissed.connect(self._reposition_notifications)
 
     def start(self) -> None:
         """Initialize tray, dashboard, optional floating widget, and OS lifecycle hooks."""
@@ -244,6 +266,58 @@ class LumaController(QObject):
     def _on_frame_ready(self, image: QImage) -> None:
         self.dashboard.apply_frame(image)
 
+    def _show_blink_reminder(self, event: Any) -> None:
+        self.reminder_notification.show_notification(event)
+        self._reposition_notifications()
+
+    def _handle_blink_dismissal(self, blink_event: BlinkEvent) -> None:
+        self.reminder_notification.dismiss_on_blink(blink_event)
+        self._reposition_notifications()
+
+    def _show_screen_break_reminder(self, event: ScreenBreakEvent) -> None:
+        offset = (
+            self.reminder_notification.height() + 12
+            if self.reminder_notification.isVisible()
+            else 0
+        )
+        self.screen_break_notification.show_notification(event, bottom_offset_px=offset)
+
+    def _reposition_notifications(self) -> None:
+        offset = (
+            self.reminder_notification.height() + 12
+            if self.reminder_notification.isVisible()
+            else 0
+        )
+        if offset != self._last_break_offset:
+            self._last_break_offset = offset
+            self.screen_break_notification.set_bottom_offset(offset)
+
+    def tick_screen_break(self, timestamp: float | None = None) -> ScreenBreakEvent | None:
+        """Advance the independent 20-minute screen-break timer and emit if due."""
+        event = self.screen_break_tracker.tick(timestamp)
+        if event is not None:
+            self.screen_break_triggered.emit(event)
+        return event
+
+    def _pause_screen_break_timer(self) -> None:
+        self._screen_break_timer.stop()
+        self.screen_break_tracker.pause()
+
+    def _sync_screen_break_timer(self, snapshot: MonitoringSnapshot) -> None:
+        active = (
+            self.is_worker_running
+            and snapshot.camera_status is CameraStatus.ACTIVE
+            and snapshot.monitoring_status
+            in (MonitoringStatus.MONITORING, MonitoringStatus.FACE_NOT_DETECTED)
+        )
+        if active:
+            if not self.screen_break_tracker.is_running:
+                self.screen_break_tracker.start()
+            if not self._screen_break_timer.isActive():
+                self._screen_break_timer.start()
+        elif self.screen_break_tracker.is_running or self._screen_break_timer.isActive():
+            self._pause_screen_break_timer()
+
     def _on_authoritative_blink(self, blink_event: BlinkEvent) -> None:
         if (
             self._latest_blink_ts is not None
@@ -257,6 +331,7 @@ class LumaController(QObject):
         if snapshot.blink_event is not None:
             self._on_authoritative_blink(snapshot.blink_event)
 
+        self._sync_screen_break_timer(snapshot)
         self._publish_snapshot(snapshot)
         if (
             snapshot.reminder_event is not None
@@ -271,6 +346,7 @@ class LumaController(QObject):
     def _on_worker_finished(self) -> None:
         logger.info("Monitoring worker thread finished.")
         self._worker = None
+        self._pause_screen_break_timer()
         if self._shutting_down:
             return
         if self._stop_reason_message is not None:
@@ -330,6 +406,7 @@ class LumaController(QObject):
 
     def stop_monitoring(self, *, reason_message: str | None = None, clear_resume: bool = True) -> None:
         """Request a clean stop of the active worker and camera release."""
+        self._pause_screen_break_timer()
         if clear_resume:
             self._resume_timer.stop()
             self._resume_after_unlock = False
@@ -415,6 +492,11 @@ class LumaController(QObject):
         self.dashboard.set_hide_to_tray_enabled(
             new_config.preferences.minimize_to_tray_on_close and self.tray.is_available
         )
+        self.screen_break_tracker.set_enabled(
+            new_config.preferences.screen_break_reminder_enabled
+        )
+        if not new_config.preferences.screen_break_reminder_enabled:
+            self.screen_break_notification.force_hide()
         if not new_config.preferences.reminder_notification_enabled:
             self.reminder_notification.force_hide()
 
@@ -481,6 +563,7 @@ class LumaController(QObject):
         logger.info("Exiting Luma gracefully...")
 
         self._resume_timer.stop()
+        self._pause_screen_break_timer()
         self._resume_after_unlock = False
         self._resume_after_sleep = False
         self.lifecycle.uninstall()
@@ -499,9 +582,13 @@ class LumaController(QObject):
 
         self.reminder_notification.force_hide()
         self.reminder_notification.close()
+        self.screen_break_notification.force_hide()
+        self.screen_break_notification.close()
         self.floating_widget.hide()
         self.floating_widget.close()
         self.tray.hide()
+        if self._instance_guard is not None:
+            self._instance_guard.release()
         self.dashboard.prepare_for_exit()
         self.dashboard.close()
 

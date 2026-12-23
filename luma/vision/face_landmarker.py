@@ -9,7 +9,8 @@ from typing import Any
 import cv2
 import numpy as np
 
-from luma.config import FaceDetectionConfig, PROJECT_ROOT
+from luma.config import FaceDetectionConfig
+from luma.paths import resource_root
 from luma.core.ear import LEFT_EYE_INDICES, RIGHT_EYE_INDICES
 from luma.models import EyeLandmarks, Point2D
 
@@ -59,13 +60,14 @@ class FaceLandmarkerAdapter:
     def __init__(
         self,
         config: FaceDetectionConfig | None = None,
-        base_dir: Path = PROJECT_ROOT,
+        base_dir: Path | None = None,
     ) -> None:
         self._config = config or FaceDetectionConfig()
-        self._base_dir = base_dir
+        self._base_dir = base_dir if base_dir is not None else resource_root()
         self._landmarker: Any = None
         self._mp: Any = None
         self._last_timestamp_ms: int = -1
+        self._rgb_buffer: np.ndarray[Any, np.dtype[np.uint8]] | None = None
 
     @property
     def is_initialized(self) -> bool:
@@ -125,14 +127,20 @@ class FaceLandmarkerAdapter:
             raise FaceLandmarkerError("FaceLandmarkerAdapter must be opened before detection.")
 
         frame_height, frame_width = bgr_frame.shape[:2]
-        rgb_frame = np.ascontiguousarray(cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB))
+        if (
+            self._rgb_buffer is None
+            or self._rgb_buffer.shape[0] != frame_height
+            or self._rgb_buffer.shape[1] != frame_width
+        ):
+            self._rgb_buffer = np.empty((frame_height, frame_width, 3), dtype=np.uint8)
+        cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB, dst=self._rgb_buffer)
 
         timestamp_ms = int(timestamp_s * 1000.0)
         if timestamp_ms <= self._last_timestamp_ms:
             timestamp_ms = self._last_timestamp_ms + 1
         self._last_timestamp_ms = timestamp_ms
 
-        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb_frame)
+        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=self._rgb_buffer)
         result = self._landmarker.detect_for_video(mp_image, timestamp_ms)
 
         if not result.face_landmarks:
@@ -150,6 +158,7 @@ class FaceLandmarkerAdapter:
                 self._landmarker = None
                 self._mp = None
                 self._last_timestamp_ms = -1
+                self._rgb_buffer = None
 
     def __enter__(self) -> "FaceLandmarkerAdapter":
         self.open()

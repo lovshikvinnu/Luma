@@ -5,22 +5,43 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
 from luma.app_controller import LumaController
-from luma.config import AppConfig, DEFAULT_CONFIG_PATH, load_config
+from luma.config import load_or_initialize_user_config
+from luma.paths import user_log_path
+from luma.platform.single_instance import SingleInstanceGuard
 
 
 def configure_logging(level: str = "INFO") -> None:
-    """Configure structured console logging for Luma."""
+    """Configure file logging under %LOCALAPPDATA%\\Luma and optional console logging."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
-    logging.basicConfig(
-        level=numeric_level,
-        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+    formatter = logging.Formatter(
+        fmt="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
         datefmt="%H:%M:%S",
     )
+    handlers: list[logging.Handler] = []
+
+    try:
+        log_file = user_log_path()
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_file, maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+        )
+        file_handler.setFormatter(formatter)
+        handlers.append(file_handler)
+    except OSError:
+        pass
+
+    if sys.stderr is not None:
+        stream_handler = logging.StreamHandler(sys.stderr)
+        stream_handler.setFormatter(formatter)
+        handlers.append(stream_handler)
+
+    logging.basicConfig(level=numeric_level, handlers=handlers, force=True)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -47,20 +68,28 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(args.log_level)
 
     logger = logging.getLogger(__name__)
-    config_path = args.config if args.config is not None else DEFAULT_CONFIG_PATH
-    try:
-        config: AppConfig = load_config(args.config)
-    except Exception as exc:
-        logger.error("Failed to load configuration: %s", exc)
-        return 1
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
     app.setApplicationName("Luma")
     app.setOrganizationName("Luma")
 
-    controller = LumaController(config, config_path=config_path)
+    guard = SingleInstanceGuard()
+    if not guard.acquire_or_notify():
+        logger.info("Existing Luma instance activated; exiting duplicate launch.")
+        return 0
+
+    try:
+        config, config_path = load_or_initialize_user_config(args.config)
+    except Exception as exc:
+        guard.release()
+        logger.error("Failed to load configuration: %s", exc)
+        return 1
+
+    controller = LumaController(config, config_path=config_path, instance_guard=guard)
+    guard.activate_requested.connect(controller.show_dashboard)
+    app.aboutToQuit.connect(guard.release)
     controller.start()
-    logger.info("Luma launched.")
+    logger.info("Luma launched (config=%s).", config_path)
     return app.exec()
 
 

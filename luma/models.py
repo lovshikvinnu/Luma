@@ -76,6 +76,16 @@ class ReminderEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenBreakEvent:
+    """Emitted after every 20 minutes of accumulated active monitoring."""
+
+    timestamp: float
+    accumulated_active_s: float
+    title: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class MonitoringSnapshot:
     """Thread-safe snapshot sent from the monitoring worker to the UI."""
 

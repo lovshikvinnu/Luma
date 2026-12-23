@@ -19,6 +19,11 @@ from luma.config import (
 def test_loads_repository_default_config() -> None:
     cfg = load_config(DEFAULT_CONFIG_PATH)
     assert cfg.camera.mirror is True
+    assert cfg.camera.width == 640
+    assert cfg.camera.height == 480
+    assert cfg.camera.fps == 15
+    assert cfg.face_detection.active_inference_fps == 13.5
+    assert cfg.face_detection.no_face_inference_fps == 4.0
     assert cfg.reminder.threshold_seconds == 15.0
     assert cfg.reminder.cooldown_seconds == 30.0
     assert cfg.blink_detection.ear_threshold == 0.21
@@ -27,6 +32,7 @@ def test_loads_repository_default_config() -> None:
     assert not hasattr(cfg.reminder, "display_duration_seconds")
     assert cfg.preferences.notification_method == "reminder_notification"
     assert cfg.preferences.reminder_notification_enabled is True
+    assert cfg.preferences.screen_break_reminder_enabled is True
     assert cfg.preferences.floating_widget_enabled is False
     assert cfg.preferences.floating_widget_visible is False
     assert cfg.preferences.sound_alerts_enabled is False
@@ -98,6 +104,7 @@ def test_save_config_persists_preferences_atomically(tmp_path: Path) -> None:
         preferences=replace(
             base.preferences,
             reminder_notification_enabled=True,
+            screen_break_reminder_enabled=False,
             floating_widget_enabled=True,
             floating_widget_visible=False,
             floating_widget_x=120,
@@ -112,6 +119,7 @@ def test_save_config_persists_preferences_atomically(tmp_path: Path) -> None:
     assert reloaded.reminder.threshold_seconds == 10.5
     assert reloaded.reminder.cooldown_seconds == 45.0
     assert reloaded.preferences.reminder_notification_enabled is True
+    assert reloaded.preferences.screen_break_reminder_enabled is False
     assert reloaded.preferences.floating_widget_enabled is True
     assert reloaded.preferences.floating_widget_visible is False
     assert reloaded.preferences.floating_widget_x == 120

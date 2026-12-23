@@ -10,9 +10,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from luma.paths import (
+    bundled_default_config_path,
+    resource_root,
+    user_config_path,
+    user_data_dir,
+)
+
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = resource_root()
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "default_config.json"
 
 
@@ -21,9 +28,9 @@ class CameraConfig:
     """Webcam capture settings."""
 
     device_index: int = 0
-    width: int = 1280
-    height: int = 720
-    fps: int = 30
+    width: int = 640
+    height: int = 480
+    fps: int = 15
     mirror: bool = True
     backend: str = "auto"
 
@@ -36,11 +43,23 @@ class FaceDetectionConfig:
     min_face_detection_confidence: float = 0.5
     min_face_presence_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
+    active_inference_fps: float = 13.5
+    no_face_inference_fps: float = 4.0
 
-    def resolve_model_path(self, base_dir: Path = PROJECT_ROOT) -> Path:
-        """Resolve model_path relative to base_dir when not absolute."""
+    def resolve_model_path(self, base_dir: Path | None = None) -> Path:
+        """Resolve model_path reliably in both development and packaged builds."""
         path = Path(self.model_path)
-        return path if path.is_absolute() else base_dir / path
+        if path.is_absolute():
+            return path
+
+        candidates: list[Path] = [user_data_dir() / path, resource_root() / path]
+        if base_dir is not None:
+            candidates.append(base_dir / path)
+
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return (base_dir or resource_root()) / path
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +102,7 @@ class PreferencesConfig:
 
     notification_method: str = "reminder_notification"
     reminder_notification_enabled: bool = True
+    screen_break_reminder_enabled: bool = True
     floating_widget_enabled: bool = False
     floating_widget_visible: bool = False
     floating_widget_x: int | None = None
@@ -137,6 +157,15 @@ def validate_config(config: AppConfig) -> AppConfig:
     _validate_probability(
         "face_detection.min_tracking_confidence", fd.min_tracking_confidence
     )
+    if fd.active_inference_fps <= 0.0:
+        raise ValueError(
+            f"face_detection.active_inference_fps must be > 0, got {fd.active_inference_fps}"
+        )
+    if fd.no_face_inference_fps <= 0.0 or fd.no_face_inference_fps > fd.active_inference_fps:
+        raise ValueError(
+            "face_detection.no_face_inference_fps must be in (0, active_inference_fps], "
+            f"got {fd.no_face_inference_fps}"
+        )
 
     bd = config.blink_detection
     if not 0.0 < bd.ear_threshold < 1.0:
@@ -273,3 +302,36 @@ def save_config(config: AppConfig, path: Path | str | None = None) -> Path:
 
     logger.info("Saved configuration to %s", target)
     return target
+
+
+def load_or_initialize_user_config(
+    explicit_path: Path | str | None = None,
+    *,
+    target_path: Path | None = None,
+    seed_path: Path | None = None,
+) -> tuple[AppConfig, Path]:
+    """Load user config from %LOCALAPPDATA%\\Luma, migrating legacy defaults if needed.
+
+    When ``explicit_path`` is supplied (e.g. via ``--config``), loads and persists
+    to that explicit path directly. Otherwise uses ``target_path`` (defaulting to
+    ``%LOCALAPPDATA%\\Luma\\config.json``), seeding it on first run from ``seed_path``
+    (existing ``config/default_config.json`` or bundled defaults) without ever
+    writing back to read-only bundle or Program Files directories.
+    """
+    if explicit_path is not None:
+        resolved = Path(explicit_path)
+        return load_config(resolved), resolved
+
+    writable_path = target_path if target_path is not None else user_config_path()
+    if writable_path.exists():
+        return load_config(writable_path), writable_path
+
+    seed = seed_path if seed_path is not None else bundled_default_config_path()
+    if seed.is_file():
+        logger.info("Migrating initial user configuration from %s to %s", seed, writable_path)
+        config = load_config(seed)
+    else:
+        config = validate_config(AppConfig())
+
+    save_config(config, writable_path)
+    return config, writable_path
