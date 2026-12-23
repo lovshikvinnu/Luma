@@ -70,39 +70,34 @@ object EyeAspectRatio {
     }
 
     /**
-     * Returns the upright (width, height) dimensions after applying MediaPipe's
-     * clockwise rotationDegrees so normalized landmarks scale without aspect distortion.
+     * Scales MediaPipe normalized face landmarks to pixel coordinates.
+     *
+     * MediaPipe FaceLandmarker projects normalized output coordinates back into the raw input
+     * MPImage coordinate space (rawFrameWidth x rawFrameHeight) even when ImageProcessingOptions
+     * applies rotationDegrees internally. Scaling by rawFrameWidth x rawFrameHeight preserves
+     * isotropic pixel aspect ratio across 0, 90, 180, and 270 degree orientations.
      */
-    fun uprightDimensions(rawWidth: Int, rawHeight: Int, rotationDegrees: Int): Pair<Int, Int> {
-        require(rawWidth > 0 && rawHeight > 0) {
-            "Frame dimensions must be positive: ${rawWidth}x$rawHeight"
-        }
-        val normalized = ((rotationDegrees % 360) + 360) % 360
-        require(normalized % 90 == 0) {
-            "rotationDegrees must be a multiple of 90, got $rotationDegrees"
-        }
-        return if (normalized == 90 || normalized == 270) {
-            rawHeight to rawWidth
-        } else {
-            rawWidth to rawHeight
-        }
-    }
-
     fun extractEyeLandmarks(
         normalizedLandmarks: List<Point2D>,
         rawFrameWidth: Int,
         rawFrameHeight: Int,
         rotationDegrees: Int = 0,
     ): EyeLandmarks? {
+        require(rawFrameWidth > 0 && rawFrameHeight > 0) {
+            "Frame dimensions must be positive: ${rawFrameWidth}x$rawFrameHeight"
+        }
+        val normalized = ((rotationDegrees % 360) + 360) % 360
+        require(normalized % 90 == 0) {
+            "rotationDegrees must be a multiple of 90, got $rotationDegrees"
+        }
         if (normalizedLandmarks.size <= REQUIRED_MAX_INDEX) {
             return null
         }
-        val (uprightW, uprightH) = uprightDimensions(rawFrameWidth, rawFrameHeight, rotationDegrees)
 
         fun toPixelPoints(indices: IntArray): List<Point2D> =
             indices.map { idx ->
                 val lm = normalizedLandmarks[idx]
-                Point2D(lm.x * uprightW, lm.y * uprightH)
+                Point2D(lm.x * rawFrameWidth, lm.y * rawFrameHeight)
             }
 
         return EyeLandmarks(

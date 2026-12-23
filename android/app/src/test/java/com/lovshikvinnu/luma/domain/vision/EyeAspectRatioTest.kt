@@ -82,30 +82,21 @@ class EyeAspectRatioTest {
     }
 
     @Test
-    fun uprightDimensionsSwapWidthAndHeightForPortraitRotations() {
-        assertEquals(640 to 480, EyeAspectRatio.uprightDimensions(640, 480, 0))
-        assertEquals(480 to 640, EyeAspectRatio.uprightDimensions(640, 480, 90))
-        assertEquals(640 to 480, EyeAspectRatio.uprightDimensions(640, 480, 180))
-        assertEquals(480 to 640, EyeAspectRatio.uprightDimensions(640, 480, 270))
-        assertEquals(480 to 640, EyeAspectRatio.uprightDimensions(640, 480, -90))
-    }
-
-    @Test
-    fun earRemainsConsistentAcrossPortraitAndLandscapeRotations() {
-        // Sensor outputs 640x480 landscape buffer.
-        // Place an upright eye of physical pixel width 60px and height 18px (EAR = 0.30)
-        // in both landscape (0/180 -> 640x480 upright) and portrait (90/270 -> 480x640 upright).
-        fun buildNormalizedLandmarks(uprightW: Int, uprightH: Int): List<Point2D> {
+    fun earRemainsConsistentAcrossPortraitAndLandscapeRotationsInRawCoordinateSpace() {
+        // MediaPipe FaceLandmarker outputs normalized coordinates projected back into the
+        // raw input image dimensions (640x480), even when rotationDegrees is 90 or 270.
+        // Place an eye of pixel width 60px and height 18px (EAR = 0.30) in raw 640x480 space.
+        fun buildNormalizedLandmarks(rawW: Int, rawH: Int): List<Point2D> {
             val list = MutableList(478) { Point2D(0.0, 0.0) }
-            val cx = uprightW / 2.0
-            val cy = uprightH / 2.0
+            val cx = rawW / 2.0
+            val cy = rawH / 2.0
             val eyePixels = makeEye(horizontalWidth = 60.0, verticalOpening = 18.0)
 
             fun assign(indices: IntArray, xOffset: Double) {
                 indices.forEachIndexed { i, lmIdx ->
                     list[lmIdx] = Point2D(
-                        (cx + xOffset + eyePixels[i].x) / uprightW,
-                        (cy + eyePixels[i].y) / uprightH,
+                        (cx + xOffset + eyePixels[i].x) / rawW,
+                        (cy + eyePixels[i].y) / rawH,
                     )
                 }
             }
@@ -114,33 +105,28 @@ class EyeAspectRatioTest {
             return list
         }
 
-        val landscapeLandmarks = EyeAspectRatio.extractEyeLandmarks(
-            normalizedLandmarks = buildNormalizedLandmarks(640, 480),
-            rawFrameWidth = 640,
-            rawFrameHeight = 480,
-            rotationDegrees = 0,
-        )!!
-        val portrait90Landmarks = EyeAspectRatio.extractEyeLandmarks(
-            normalizedLandmarks = buildNormalizedLandmarks(480, 640),
-            rawFrameWidth = 640,
-            rawFrameHeight = 480,
-            rotationDegrees = 90,
-        )!!
-        val portrait270Landmarks = EyeAspectRatio.extractEyeLandmarks(
-            normalizedLandmarks = buildNormalizedLandmarks(480, 640),
-            rawFrameWidth = 640,
-            rawFrameHeight = 480,
-            rotationDegrees = 270,
-        )!!
-
-        val ear0 = EyeAspectRatio.calculateEyeEars(landscapeLandmarks).averageEar
-        val ear90 = EyeAspectRatio.calculateEyeEars(portrait90Landmarks).averageEar
-        val ear270 = EyeAspectRatio.calculateEyeEars(portrait270Landmarks).averageEar
-
-        assertEquals(0.30, ear0, 1e-6)
-        assertEquals(0.30, ear90, 1e-6)
-        assertEquals(0.30, ear270, 1e-6)
+        val normalizedLandmarks = buildNormalizedLandmarks(640, 480)
+        for (rotation in listOf(0, 90, 180, 270, -90)) {
+            val extracted = EyeAspectRatio.extractEyeLandmarks(
+                normalizedLandmarks = normalizedLandmarks,
+                rawFrameWidth = 640,
+                rawFrameHeight = 480,
+                rotationDegrees = rotation,
+            )!!
+            val ears = EyeAspectRatio.calculateEyeEars(extracted)
+            assertEquals("Open EAR mismatch for rotation=$rotation", 0.30, ears.averageEar, 1e-6)
+        }
         assertTrue(EyeAspectRatio.extractEyeLandmarks(emptyList(), 640, 480, 0) == null)
         assertNull(EyeAspectRatio.extractEyeLandmarks(List(100) { Point2D(0.5, 0.5) }, 640, 480, 90))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun extractEyeLandmarksRejectsNon90DegreeRotation() {
+        EyeAspectRatio.extractEyeLandmarks(List(478) { Point2D(0.5, 0.5) }, 640, 480, 45)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun extractEyeLandmarksRejectsNonPositiveDimensions() {
+        EyeAspectRatio.extractEyeLandmarks(List(478) { Point2D(0.5, 0.5) }, 0, 480, 0)
     }
 }

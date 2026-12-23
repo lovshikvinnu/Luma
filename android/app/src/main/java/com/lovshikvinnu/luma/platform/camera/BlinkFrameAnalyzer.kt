@@ -1,6 +1,5 @@
 package com.lovshikvinnu.luma.platform.camera
 
-import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -8,6 +7,7 @@ import com.lovshikvinnu.luma.domain.vision.BlinkDetector
 import com.lovshikvinnu.luma.domain.vision.BlinkStateTracker
 import com.lovshikvinnu.luma.domain.vision.CameraStatus
 import com.lovshikvinnu.luma.domain.vision.EyeAspectRatio
+import com.lovshikvinnu.luma.domain.vision.EyeLandmarks
 import com.lovshikvinnu.luma.domain.vision.InferenceRateGate
 import com.lovshikvinnu.luma.domain.vision.VisionConfig
 import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
@@ -17,15 +17,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Single-frame CameraX analyzer running adaptive-rate MediaPipe inference and EAR blink detection.
  *
- * Guarantees ImageProxy closure on every path and prevents concurrent inference.
+ * Reuses a single direct RGBA ByteBuffer matching exact frame dimensions (zero per-frame Bitmap
+ * allocations), guarantees ImageProxy closure on every path, and prevents concurrent inference.
  */
 class BlinkFrameAnalyzer internal constructor(
-    private val landmarkerRunner: FaceLandmarkerRunner,
+    private val landmarkerRunner: FaceLandmarkerRunner?,
     private val config: VisionConfig,
     private val onSnapshot: (VisionSnapshot) -> Unit,
     private val onError: (String) -> Unit,
     private val clockMs: () -> Long,
-    private val bitmapAllocator: (Int, Int) -> Bitmap?,
+    private val directBufferAllocator: (Int) -> ByteBuffer,
+    private val eyeDetector: (ByteBuffer, Int, Int, Int, Long) -> EyeLandmarks?,
 ) : ImageAnalysis.Analyzer {
 
     constructor(
@@ -39,8 +41,15 @@ class BlinkFrameAnalyzer internal constructor(
         onSnapshot = onSnapshot,
         onError = onError,
         clockMs = { SystemClock.elapsedRealtime() },
-        bitmapAllocator = { width, height ->
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        directBufferAllocator = { capacity -> ByteBuffer.allocateDirect(capacity) },
+        eyeDetector = { buffer, width, height, rotationDegrees, timestampMs ->
+            landmarkerRunner.detectEyes(
+                rgbaBuffer = buffer,
+                width = width,
+                height = height,
+                rotationDegrees = rotationDegrees,
+                timestampMs = timestampMs,
+            )
         },
     )
 
@@ -54,8 +63,8 @@ class BlinkFrameAnalyzer internal constructor(
     private val isProcessing = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
 
-    private var reusableBitmap: Bitmap? = null
     private var packedRgbaBuffer: ByteBuffer? = null
+    private var rowScratch: ByteArray? = null
 
     fun resetSession() {
         stopped.set(false)
@@ -70,9 +79,8 @@ class BlinkFrameAnalyzer internal constructor(
 
     fun releaseBuffers() {
         stopped.set(true)
-        reusableBitmap?.recycle()
-        reusableBitmap = null
         packedRgbaBuffer = null
+        rowScratch = null
         blinkDetector.reset()
         blinkStateTracker.reset()
         rateGate.reset()
@@ -100,8 +108,13 @@ class BlinkFrameAnalyzer internal constructor(
             return
         }
 
-        val bitmap = try {
-            copyRgbaToReusableBitmap(imageProxy)
+        val frameWidth: Int
+        val frameHeight: Int
+        val rgbaBuffer: ByteBuffer
+        try {
+            frameWidth = imageProxy.width
+            frameHeight = imageProxy.height
+            rgbaBuffer = copyRgbaToReusableDirectBuffer(imageProxy, frameWidth, frameHeight)
         } catch (t: Throwable) {
             reportFatalError(t.message ?: "Failed to prepare camera frame for blink detection")
             return
@@ -115,12 +128,8 @@ class BlinkFrameAnalyzer internal constructor(
         }
 
         val eyeLandmarks = try {
-            if (stopped.get() || !landmarkerRunner.isOpen) return
-            landmarkerRunner.detectEyes(
-                bitmap = bitmap,
-                rotationDegrees = rotationDegrees,
-                timestampMs = nowMs,
-            )
+            if (stopped.get() || (landmarkerRunner != null && !landmarkerRunner.isOpen)) return
+            eyeDetector(rgbaBuffer, frameWidth, frameHeight, rotationDegrees, nowMs)
         } catch (t: Throwable) {
             reportFatalError(t.message ?: "Face landmark inference failed")
             return
@@ -193,11 +202,13 @@ class BlinkFrameAnalyzer internal constructor(
         }
     }
 
-    private fun copyRgbaToReusableBitmap(imageProxy: ImageProxy): Bitmap {
+    private fun copyRgbaToReusableDirectBuffer(
+        imageProxy: ImageProxy,
+        width: Int,
+        height: Int,
+    ): ByteBuffer {
         val plane = imageProxy.planes.firstOrNull()
             ?: throw IllegalStateException("Camera frame missing RGBA plane")
-        val width = imageProxy.width
-        val height = imageProxy.height
         require(width > 0 && height > 0) {
             "Invalid camera frame dimensions: ${width}x$height"
         }
@@ -215,34 +226,34 @@ class BlinkFrameAnalyzer internal constructor(
             "RGBA buffer too small: ${buffer.remaining()} < $minRequiredBufferBytes"
         }
 
-        val bitmap = reusableBitmap?.takeIf {
-            !it.isRecycled && it.width == width && it.height == height
-        } ?: (
-            bitmapAllocator(width, height)
-                ?: throw IllegalStateException("Unable to allocate RGBA frame bitmap")
-            ).also {
-            reusableBitmap?.recycle()
-            reusableBitmap = it
-        }
-
-        if (rowStride == expectedRowBytes) {
-            bitmap.copyPixelsFromBuffer(buffer)
-            return bitmap
-        }
-
         val totalBytes = expectedRowBytes * height
-        val packed = packedRgbaBuffer?.takeIf { it.capacity() >= totalBytes }
-            ?: ByteBuffer.allocateDirect(totalBytes).also { packedRgbaBuffer = it }
+        val packed = packedRgbaBuffer?.takeIf { it.capacity() == totalBytes }
+            ?: directBufferAllocator(totalBytes).also {
+                require(it.isDirect) { "Allocated RGBA buffer must be direct" }
+                require(it.capacity() == totalBytes) {
+                    "Allocated RGBA buffer capacity ${it.capacity()} != $totalBytes"
+                }
+                packedRgbaBuffer = it
+            }
         packed.clear()
 
-        val rowBytes = ByteArray(expectedRowBytes)
+        if (rowStride == expectedRowBytes) {
+            if (buffer.remaining() > totalBytes) {
+                buffer.limit(buffer.position() + totalBytes)
+            }
+            packed.put(buffer)
+            packed.rewind()
+            return packed
+        }
+
+        val rowBytes = rowScratch?.takeIf { it.size == expectedRowBytes }
+            ?: ByteArray(expectedRowBytes).also { rowScratch = it }
         for (row in 0 until height) {
             buffer.position(row * rowStride)
             buffer.get(rowBytes, 0, expectedRowBytes)
             packed.put(rowBytes)
         }
-        packed.flip()
-        bitmap.copyPixelsFromBuffer(packed)
-        return bitmap
+        packed.rewind()
+        return packed
     }
 }
