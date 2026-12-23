@@ -2,6 +2,7 @@ package com.lovshikvinnu.luma.platform.service
 
 import com.lovshikvinnu.luma.domain.lifecycle.MonitoringController
 import com.lovshikvinnu.luma.domain.model.BatterySaverPolicy
+import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringInputs
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringStatus
@@ -29,6 +30,7 @@ class TaskRemovalAndScreenBreakSchedulerTest {
 
     private class FakeReminderNotifier : ReminderNotifier {
         var breakShownCount = 0
+        var breakCancelCount = 0
         override fun canPostNotifications(): Boolean = true
         override fun showBlinkReminder(event: ReminderEvent): Boolean = true
         override fun cancelBlinkReminder() = Unit
@@ -36,7 +38,9 @@ class TaskRemovalAndScreenBreakSchedulerTest {
             breakShownCount += 1
             return true
         }
-        override fun cancelScreenBreakReminder() = Unit
+        override fun cancelScreenBreakReminder() {
+            breakCancelCount += 1
+        }
     }
 
     private class FakeLauncher : MonitoringServiceLauncher {
@@ -182,5 +186,99 @@ class TaskRemovalAndScreenBreakSchedulerTest {
         assertEquals(StopReason.USER_STOPPED, controller.state.value.stopReason)
         assertTrue(controller.state.value.inputs.userExplicitlyStopped)
         assertEquals(1, launcher.stopCalls)
+    }
+
+    @Test
+    fun reminderSettingsChangesDoNotRestartServiceAndToggleStopsOrRestartsFreshScheduler() = runTest {
+        val persistedValues = mutableListOf<Double>()
+        val reminderNotifier = FakeReminderNotifier()
+        val coordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(ReminderConfig()),
+            screenBreakTracker = ScreenBreakTracker(intervalSeconds = 1200.0),
+            notifier = reminderNotifier,
+            onPersistScreenBreakAccumulated = { persistedValues.add(it) },
+        )
+
+        val controller = MonitoringController(
+            initialInputs = MonitoringInputs(
+                monitoringMode = MonitoringMode.CONTINUOUS,
+                batterySaverPolicy = BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
+                screenOn = true,
+                batterySaverActive = false,
+                cameraPermissionGranted = true,
+                userExplicitlyStopped = false,
+                manualSessionActive = false,
+                appInForeground = true,
+                serviceRunning = false,
+            ),
+        )
+        val launcher = FakeLauncher()
+        val serviceCoordinator = MonitoringServiceCoordinator(controller, launcher, FakeResumeNotifier())
+        serviceCoordinator.onStateChanged(controller.state.value)
+        controller.onServiceRunningChanged(true)
+        serviceCoordinator.onStateChanged(controller.state.value)
+        assertEquals(1, launcher.startCalls)
+        assertEquals(0, launcher.stopCalls)
+
+        // Changing reminder settings must not restart or stop the foreground service.
+        controller.onSettingsChanged(
+            LumaSettings(
+                monitoringMode = MonitoringMode.CONTINUOUS,
+                batterySaverPolicy = BatterySaverPolicy.STOP_DURING_BATTERY_SAVER,
+                blinkThresholdSeconds = 45,
+                blinkCooldownSeconds = 60,
+                screenBreakEnabled = false,
+            ),
+        )
+        serviceCoordinator.onStateChanged(controller.state.value)
+        assertEquals(1, launcher.startCalls)
+        assertEquals(0, launcher.stopCalls)
+
+        // Scheduler runs when enabled, stops immediately when disabled, and starts fresh 20m when re-enabled.
+        coordinator.startSession(restoredAccumulatedS = 0.0, nowS = 0.0)
+        coordinator.startScreenBreakTracking(nowS = 0.0)
+        val scheduler = ScreenBreakScheduler(
+            scope = this,
+            coordinator = coordinator,
+            monotonicSeconds = { testScheduler.currentTime / 1000.0 },
+        )
+        scheduler.ensureRunning()
+        assertTrue(scheduler.isRunning)
+
+        advanceTimeBy(300_000L)
+        runCurrent()
+        assertEquals(300.0, persistedValues.last(), 1e-9)
+
+        coordinator.applySettings(
+            blinkThresholdSeconds = 45,
+            blinkCooldownSeconds = 60,
+            screenBreakEnabled = false,
+            nowS = testScheduler.currentTime / 1000.0,
+        )
+        scheduler.cancel()
+        assertFalse(scheduler.isRunning)
+        assertEquals(1, reminderNotifier.breakCancelCount)
+        assertEquals(0.0, persistedValues.last(), 1e-9)
+
+        // Re-enable at 400s -> fresh 1200s interval (triggers at 1600s, not 1300s).
+        advanceTimeBy(100_000L)
+        coordinator.applySettings(
+            blinkThresholdSeconds = 45,
+            blinkCooldownSeconds = 60,
+            screenBreakEnabled = true,
+            nowS = testScheduler.currentTime / 1000.0,
+        )
+        scheduler.ensureRunning()
+        assertTrue(scheduler.isRunning)
+
+        advanceTimeBy(900_000L)
+        runCurrent()
+        assertEquals(0, reminderNotifier.breakShownCount)
+
+        advanceTimeBy(300_000L)
+        runCurrent()
+        assertEquals(1, reminderNotifier.breakShownCount)
+
+        scheduler.cancel()
     }
 }

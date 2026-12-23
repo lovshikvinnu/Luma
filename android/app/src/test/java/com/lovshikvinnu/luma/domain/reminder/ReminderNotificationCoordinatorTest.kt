@@ -265,4 +265,145 @@ class ReminderNotificationCoordinatorTest {
         assertEquals(1, notifier.breakShownCount)
         assertEquals(0.0, restoredPersisted.last(), 1e-9)
     }
+
+    @Test
+    fun liveThresholdAndCooldownChangesApplyImmediatelyWithoutResettingScreenBreak() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        val persisted = mutableListOf<Double>()
+        val coordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(ReminderConfig(thresholdSeconds = 60.0, cooldownSeconds = 120.0)),
+            screenBreakTracker = ScreenBreakTracker(enabled = true, intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { persisted.add(it) },
+        )
+
+        coordinator.startSession(restoredAccumulatedS = 100.0, nowS = 0.0)
+        coordinator.startScreenBreakTracking(nowS = 0.0)
+
+        // With 60s threshold, 25s without blink does not notify.
+        coordinator.onVisionSnapshot(
+            VisionSnapshot(cameraStatus = CameraStatus.ACTIVE, faceDetected = true, timeSinceLastBlinkS = 25.0),
+            nowS = 25.0,
+        )
+        assertEquals(0, notifier.blinkShownCount)
+
+        // Live-update threshold to 20s and cooldown to 10s without stopping session.
+        coordinator.applySettings(
+            blinkThresholdSeconds = 20,
+            blinkCooldownSeconds = 10,
+            screenBreakEnabled = true,
+            nowS = 26.0,
+        )
+        assertEquals(20, coordinator.uiState.value.blinkThresholdSeconds)
+        assertEquals(10, coordinator.uiState.value.blinkCooldownSeconds)
+        assertEquals(126.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+
+        // Immediately triggers on next snapshot because 26s >= 20s.
+        coordinator.onVisionSnapshot(
+            VisionSnapshot(cameraStatus = CameraStatus.ACTIVE, faceDetected = true, timeSinceLastBlinkS = 26.0),
+            nowS = 26.0,
+        )
+        assertEquals(1, notifier.blinkShownCount)
+        assertTrue(coordinator.uiState.value.blinkReminderActive)
+
+        // Manual dismiss -> after updated 10s cooldown (nowS = 36.0), next overdue frame triggers again.
+        coordinator.onBlinkReminderDismissed()
+        coordinator.onVisionSnapshot(
+            VisionSnapshot(cameraStatus = CameraStatus.ACTIVE, faceDetected = true, timeSinceLastBlinkS = 35.0),
+            nowS = 35.0,
+        )
+        assertEquals(1, notifier.blinkShownCount)
+
+        coordinator.onVisionSnapshot(
+            VisionSnapshot(cameraStatus = CameraStatus.ACTIVE, faceDetected = true, timeSinceLastBlinkS = 36.0),
+            nowS = 36.0,
+        )
+        assertEquals(2, notifier.blinkShownCount)
+    }
+
+    @Test
+    fun disablingScreenBreakCancelsNotificationClearsTimerAndReEnablingStartsFresh20Minutes() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        val persisted = mutableListOf<Double>()
+        val coordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(enabled = true, intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { persisted.add(it) },
+        )
+
+        coordinator.startSession(restoredAccumulatedS = 0.0, nowS = 0.0)
+        coordinator.startScreenBreakTracking(nowS = 0.0)
+
+        // Fire first 20-minute break notification and accumulate 400s toward next cycle.
+        coordinator.checkpointScreenBreak(nowS = 1200.0)
+        assertEquals(1, notifier.breakShownCount)
+        assertTrue(coordinator.uiState.value.screenBreakReminderActive)
+        coordinator.checkpointScreenBreak(nowS = 1600.0, forcePersist = true)
+        assertEquals(400.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+
+        // Disable screen-break reminder while monitoring stays active.
+        coordinator.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = false,
+            nowS = 1600.0,
+        )
+        assertEquals(1, notifier.breakCancelCount)
+        assertFalse(coordinator.uiState.value.screenBreakEnabled)
+        assertFalse(coordinator.uiState.value.screenBreakReminderActive)
+        assertEquals(0.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+        assertEquals(0.0, persisted.last(), 1e-9)
+        assertNull(coordinator.nextCheckpointOrTriggerDelayMs(1600.0))
+
+        // Blink reminders still work independently while screen-break is disabled.
+        coordinator.onVisionSnapshot(
+            VisionSnapshot(cameraStatus = CameraStatus.ACTIVE, faceDetected = true, timeSinceLastBlinkS = 15.0),
+            nowS = 1700.0,
+        )
+        assertEquals(1, notifier.blinkShownCount)
+        assertNull(coordinator.checkpointScreenBreak(nowS = 2000.0))
+        assertEquals(0.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+
+        // Re-enable screen-break -> starts a fresh 20-minute (1200s) interval from nowS = 2000.0.
+        coordinator.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = true,
+            nowS = 2000.0,
+        )
+        assertTrue(coordinator.uiState.value.screenBreakEnabled)
+        assertEquals(0.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+
+        // 1199s later -> has NOT fired yet.
+        assertNull(coordinator.checkpointScreenBreak(nowS = 3199.0))
+        assertEquals(1, notifier.breakShownCount)
+
+        // 1200s after re-enable -> fires fresh 20-minute screen break.
+        val secondBreak = coordinator.checkpointScreenBreak(nowS = 3200.0)
+        assertEquals(1200.0, secondBreak?.accumulatedActiveS ?: -1.0, 1e-9)
+        assertEquals(2, notifier.breakShownCount)
+        assertTrue(coordinator.uiState.value.screenBreakReminderActive)
+    }
+
+    @Test
+    fun startSessionWhileScreenBreakDisabledIgnoresStalePersistedAccumulatedTime() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        val coordinator = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(enabled = true, intervalSeconds = 1200.0),
+            notifier = notifier,
+        )
+
+        coordinator.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = false,
+            nowS = 0.0,
+        )
+        coordinator.startSession(restoredAccumulatedS = 800.0, nowS = 0.0)
+
+        assertFalse(coordinator.uiState.value.screenBreakEnabled)
+        assertEquals(0.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
+    }
 }

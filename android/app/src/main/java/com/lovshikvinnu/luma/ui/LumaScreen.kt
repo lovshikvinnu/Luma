@@ -2,6 +2,7 @@ package com.lovshikvinnu.luma.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,23 +12,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lovshikvinnu.luma.domain.model.BatterySaverPolicy
 import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
+import com.lovshikvinnu.luma.domain.model.ReminderSettingsConfig
 import com.lovshikvinnu.luma.domain.model.StopReason
 import com.lovshikvinnu.luma.domain.reminder.ReminderUiState
 import com.lovshikvinnu.luma.domain.vision.CameraStatus
@@ -44,6 +59,9 @@ fun LumaScreen(
     notificationPermissionDenied: Boolean,
     onSelectMode: (MonitoringMode) -> Unit,
     onSelectBatterySaverPolicy: (BatterySaverPolicy) -> Unit,
+    onSelectBlinkThresholdSeconds: (Int) -> Boolean,
+    onSelectBlinkCooldownSeconds: (Int) -> Boolean,
+    onToggleScreenBreakEnabled: (Boolean) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onGrantCameraPermission: () -> Unit,
@@ -196,7 +214,12 @@ fun LumaScreen(
                     )
                     Text(
                         text = "EAR: ${vision.currentEar?.let { String.format(Locale.US, "%.3f", it) } ?: "—"} · " +
-                            "Screen break: ${formatBreakTime(reminderState.accumulatedScreenBreakS)} / 20:00",
+                            if (reminderState.screenBreakEnabled) {
+                                "Screen break: ${formatBreakTime(reminderState.accumulatedScreenBreakS)} / " +
+                                    "${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES}:00"
+                            } else {
+                                "Screen break: Off (${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES}m fixed)"
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -262,6 +285,18 @@ fun LumaScreen(
                     )
                 }
             }
+
+            BlinkReminderSettingsCard(
+                thresholdSeconds = settings.blinkThresholdSeconds,
+                cooldownSeconds = settings.blinkCooldownSeconds,
+                onApplyThresholdSeconds = onSelectBlinkThresholdSeconds,
+                onApplyCooldownSeconds = onSelectBlinkCooldownSeconds,
+            )
+
+            ScreenBreakSettingsCard(
+                enabled = settings.screenBreakEnabled,
+                onToggleEnabled = onToggleScreenBreakEnabled,
+            )
 
             Text(
                 text = "Local processing only: no accounts, no cloud uploads, no analytics, and no recordings. " +
@@ -333,6 +368,221 @@ private fun formatBreakTime(accumulatedSeconds: Double): String {
     return String.format(Locale.US, "%02d:%02d", minutes, seconds)
 }
 
+@Composable
+private fun BlinkReminderSettingsCard(
+    thresholdSeconds: Int,
+    cooldownSeconds: Int,
+    onApplyThresholdSeconds: (Int) -> Boolean,
+    onApplyCooldownSeconds: (Int) -> Boolean,
+) {
+    val focusManager = LocalFocusManager.current
+    var thresholdText by remember { mutableStateOf(thresholdSeconds.toString()) }
+    var thresholdError by remember { mutableStateOf<String?>(null) }
+    var cooldownText by remember { mutableStateOf(cooldownSeconds.toString()) }
+    var cooldownError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(thresholdSeconds) {
+        thresholdText = thresholdSeconds.toString()
+        thresholdError = null
+    }
+    LaunchedEffect(cooldownSeconds) {
+        cooldownText = cooldownSeconds.toString()
+        cooldownError = null
+    }
+
+    fun submitThreshold() {
+        val parsed = ReminderSettingsConfig.parseBlinkThresholdInput(thresholdText)
+        if (parsed != null && onApplyThresholdSeconds(parsed)) {
+            thresholdError = null
+            focusManager.clearFocus()
+        } else {
+            thresholdError = "Enter ${ReminderSettingsConfig.MIN_BLINK_THRESHOLD_S}–" +
+                "${ReminderSettingsConfig.MAX_BLINK_THRESHOLD_S} seconds"
+        }
+    }
+
+    fun submitCooldown() {
+        val parsed = ReminderSettingsConfig.parseBlinkCooldownInput(cooldownText)
+        if (parsed != null && onApplyCooldownSeconds(parsed)) {
+            cooldownError = null
+            focusManager.clearFocus()
+        } else {
+            cooldownError = "Enter ${ReminderSettingsConfig.MIN_BLINK_COOLDOWN_S}–" +
+                "${ReminderSettingsConfig.MAX_BLINK_COOLDOWN_S} seconds"
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Blink reminder settings",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "Inactivity threshold: ${thresholdSeconds}s · " +
+                    "Range ${ReminderSettingsConfig.MIN_BLINK_THRESHOLD_S}–" +
+                    "${ReminderSettingsConfig.MAX_BLINK_THRESHOLD_S}s (default ${ReminderSettingsConfig.DEFAULT_BLINK_THRESHOLD_S}s)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ReminderSettingsConfig.BLINK_THRESHOLD_PRESETS_S.chunked(3).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowPresets.forEach { preset ->
+                        val selected = thresholdSeconds == preset
+                        if (selected) {
+                            Button(
+                                onClick = { onApplyThresholdSeconds(preset) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                Text("${preset}s")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onApplyThresholdSeconds(preset) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                Text("${preset}s")
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = thresholdText,
+                    onValueChange = { input ->
+                        thresholdText = input.filter { it.isDigit() }
+                        thresholdError = null
+                    },
+                    label = { Text("Custom threshold (s)") },
+                    isError = thresholdError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submitThreshold() }),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = ::submitThreshold) {
+                    Text("Apply")
+                }
+            }
+            if (thresholdError != null) {
+                Text(
+                    text = thresholdError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "Reminder cooldown: ${cooldownSeconds}s · " +
+                    "Range ${ReminderSettingsConfig.MIN_BLINK_COOLDOWN_S}–" +
+                    "${ReminderSettingsConfig.MAX_BLINK_COOLDOWN_S}s (default ${ReminderSettingsConfig.DEFAULT_BLINK_COOLDOWN_S}s)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = cooldownText,
+                    onValueChange = { input ->
+                        cooldownText = input.filter { it.isDigit() }
+                        cooldownError = null
+                    },
+                    label = { Text("Cooldown (s)") },
+                    isError = cooldownError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submitCooldown() }),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = ::submitCooldown) {
+                    Text("Apply")
+                }
+            }
+            if (cooldownError != null) {
+                Text(
+                    text = cooldownError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenBreakSettingsCard(
+    enabled: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Screen-break reminder",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = enabled,
+                        onValueChange = onToggleEnabled,
+                        role = Role.Checkbox,
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Checkbox(
+                    checked = enabled,
+                    onCheckedChange = null,
+                )
+                Column(modifier = Modifier.padding(start = 8.dp)) {
+                    Text(
+                        text = "${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES}-minute screen-break reminder",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = if (enabled) {
+                            "Enabled (fixed ${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES} minutes of active monitoring). " +
+                                "Independent of blink reminder settings."
+                        } else {
+                            "Disabled. Re-enabling starts a fresh ${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES}-minute interval."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun formatReminderStatus(reminderState: ReminderUiState, isMonitoring: Boolean): String {
     if (!reminderState.notificationsEnabled) {
         return "Reminders: Disabled (notifications blocked)"
@@ -347,7 +597,12 @@ private fun formatReminderStatus(reminderState: ReminderUiState, isMonitoring: B
         return "Reminders: 20-minute screen-break notification active"
     }
     return if (isMonitoring) {
-        "Reminders: Armed (15s blink · 20m break)"
+        val breakSummary = if (reminderState.screenBreakEnabled) {
+            "${ReminderSettingsConfig.FIXED_SCREEN_BREAK_INTERVAL_MINUTES}m break"
+        } else {
+            "break off"
+        }
+        "Reminders: Armed (${reminderState.blinkThresholdSeconds}s blink · $breakSummary)"
     } else {
         "Reminders: Idle"
     }

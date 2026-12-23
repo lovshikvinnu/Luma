@@ -22,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -70,7 +72,7 @@ internal object TaskRemovalContinuity {
     ) {
         if (!terminatingWithError && isMonitoring) {
             coordinator.checkpointScreenBreak(nowS = nowS, forcePersist = true)
-            if (cameraStatus == CameraStatus.ACTIVE) {
+            if (cameraStatus == CameraStatus.ACTIVE && coordinator.uiState.value.screenBreakEnabled) {
                 scheduler.ensureRunning()
             }
         }
@@ -137,7 +139,9 @@ class MonitoringForegroundService : Service() {
                 val nowS = monotonicSeconds()
                 app.reminderCoordinator.onVisionSnapshot(snapshot, nowS)
 
-                if (snapshot.cameraStatus == CameraStatus.ACTIVE) {
+                if (snapshot.cameraStatus == CameraStatus.ACTIVE &&
+                    app.reminderCoordinator.uiState.value.screenBreakEnabled
+                ) {
                     screenBreakScheduler.ensureRunning()
                 } else {
                     screenBreakScheduler.cancel()
@@ -161,6 +165,23 @@ class MonitoringForegroundService : Service() {
                     stopCameraAndSelf(preserveError = false)
                 }
             }
+        }
+
+        serviceScope.launch {
+            app.reminderCoordinator.uiState
+                .map { it.screenBreakEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (!enabled) {
+                        LumaDiagnostics.i(TAG, "Screen-break disabled: cancelling scheduler")
+                        screenBreakScheduler.cancel()
+                    } else if (!terminatingWithError &&
+                        cameraMonitorController?.snapshot?.value?.cameraStatus == CameraStatus.ACTIVE
+                    ) {
+                        LumaDiagnostics.i(TAG, "Screen-break enabled while active: starting fresh schedule")
+                        screenBreakScheduler.ensureRunning()
+                    }
+                }
         }
     }
 
@@ -195,8 +216,13 @@ class MonitoringForegroundService : Service() {
 
                 terminatingWithError = false
                 app.visionStateStore.resetToStopped()
+                val restored = if (app.reminderCoordinator.uiState.value.screenBreakEnabled) {
+                    app.currentScreenBreakAccumulatedS
+                } else {
+                    0.0
+                }
                 app.reminderCoordinator.startSession(
-                    restoredAccumulatedS = app.currentScreenBreakAccumulatedS,
+                    restoredAccumulatedS = restored,
                     nowS = monotonicSeconds(),
                 )
                 app.monitoringController.onServiceRunningChanged(true)

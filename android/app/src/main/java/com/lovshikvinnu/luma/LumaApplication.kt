@@ -108,14 +108,31 @@ class LumaApplication : Application() {
 
         appScope.launch {
             val initialSettings = settingsRepository.settings.first()
-            currentScreenBreakAccumulatedS = initialSettings.screenBreakAccumulatedS
+            val nowS = android.os.SystemClock.elapsedRealtime() / 1000.0
+            currentScreenBreakAccumulatedS = if (initialSettings.screenBreakEnabled) {
+                initialSettings.screenBreakAccumulatedS
+            } else {
+                0.0
+            }
+            reminderCoordinator.applySettings(
+                blinkThresholdSeconds = initialSettings.blinkThresholdSeconds,
+                blinkCooldownSeconds = initialSettings.blinkCooldownSeconds,
+                screenBreakEnabled = initialSettings.screenBreakEnabled,
+                nowS = nowS,
+            )
             reminderCoordinator.startSession(
-                restoredAccumulatedS = initialSettings.screenBreakAccumulatedS,
-                nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+                restoredAccumulatedS = currentScreenBreakAccumulatedS,
+                nowS = nowS,
             )
             monitoringController.restoreSettings(initialSettings)
             monitoringController.onAppLaunched()
             settingsRepository.settings.drop(1).collect { updated ->
+                reminderCoordinator.applySettings(
+                    blinkThresholdSeconds = updated.blinkThresholdSeconds,
+                    blinkCooldownSeconds = updated.blinkCooldownSeconds,
+                    screenBreakEnabled = updated.screenBreakEnabled,
+                    nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+                )
                 monitoringController.onSettingsChanged(updated)
             }
         }
