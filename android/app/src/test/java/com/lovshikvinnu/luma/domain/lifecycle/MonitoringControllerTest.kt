@@ -231,4 +231,32 @@ class MonitoringControllerTest {
         assertEquals(MonitoringStatus.STOPPED, controller.state.value.status)
         assertEquals(StopReason.USER_STOPPED, controller.state.value.stopReason)
     }
+
+    @Test
+    fun backgroundingStopsMonitoringAndRespectsModeOnReturn() {
+        val continuous = controllerWithPermission(MonitoringMode.CONTINUOUS)
+        continuous.onAppLaunched()
+        assertEquals(MonitoringStatus.MONITORING, continuous.state.value.status)
+
+        continuous.onAppForegroundChanged(false)
+        assertEquals(MonitoringStatus.STOPPED, continuous.state.value.status)
+        assertEquals(StopReason.APP_IN_BACKGROUND, continuous.state.value.stopReason)
+        assertFalse(continuous.state.value.inputs.userExplicitlyStopped)
+
+        continuous.onAppForegroundChanged(true)
+        assertEquals(MonitoringStatus.MONITORING, continuous.state.value.status)
+
+        // Manual mode must remain stopped when returning from background.
+        val manual = controllerWithPermission(MonitoringMode.MANUAL)
+        manual.onStartRequested()
+        assertEquals(MonitoringStatus.MONITORING, manual.state.value.status)
+
+        manual.onAppForegroundChanged(false)
+        assertEquals(MonitoringStatus.STOPPED, manual.state.value.status)
+        assertEquals(StopReason.APP_IN_BACKGROUND, manual.state.value.stopReason)
+
+        manual.onAppForegroundChanged(true)
+        assertEquals(MonitoringStatus.STOPPED, manual.state.value.status)
+        assertEquals(StopReason.MANUAL_MODE_REQUIRES_START, manual.state.value.stopReason)
+    }
 }

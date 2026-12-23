@@ -29,15 +29,22 @@ import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
 import com.lovshikvinnu.luma.domain.model.StopReason
+import com.lovshikvinnu.luma.domain.vision.CameraStatus
+import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
+import java.util.Locale
 
 @Composable
 fun LumaScreen(
     settings: LumaSettings,
     state: MonitoringState,
+    vision: VisionSnapshot,
+    permissionDenied: Boolean,
     onSelectMode: (MonitoringMode) -> Unit,
     onSelectBatterySaverPolicy: (BatterySaverPolicy) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onGrantCameraPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -61,6 +68,39 @@ fun LumaScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            if (!state.inputs.cameraPermissionGranted) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Camera permission needed",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (permissionDenied) {
+                                "Camera access was denied. Luma processes front-camera frames strictly in memory to detect blinks and never saves footage. Allow camera access to monitor."
+                            } else {
+                                "Luma uses the front camera locally in memory to measure blinks. No frames are recorded or uploaded."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = onGrantCameraPermission) {
+                                Text("Allow Camera")
+                            }
+                            if (permissionDenied) {
+                                OutlinedButton(onClick = onOpenAppSettings) {
+                                    Text("App Settings")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -96,6 +136,42 @@ fun LumaScreen(
                         ) {
                             Text("Stop")
                         }
+                    }
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Live Blink Telemetry",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "Camera: ${formatCameraStatus(vision.cameraStatus)} · " +
+                            "Face: ${if (vision.faceDetected) "Tracked" else "Not detected"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Blinks: ${vision.totalBlinks} · " +
+                            "No-blink timer: ${String.format(Locale.US, "%.1fs", vision.timeSinceLastBlinkS)}" +
+                            if (vision.timerPaused && state.isMonitoring) " (paused)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "EAR: ${vision.currentEar?.let { String.format(Locale.US, "%.3f", it) } ?: "—"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!vision.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = vision.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -150,7 +226,7 @@ fun LumaScreen(
 
             Text(
                 text = "Local processing only: no accounts, no cloud uploads, no analytics, and no recordings. " +
-                    "Camera capture and MediaPipe blink detection will be connected in M2. Not a medical device.",
+                    "M2 monitors while Luma is open; background reminders and foreground service arrive in M3. Not a medical device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -192,11 +268,20 @@ private fun ModeOptionRow(
 }
 
 private fun formatStopReason(reason: StopReason): String = when (reason) {
-    StopReason.NONE -> "Policy permits monitoring."
+    StopReason.NONE -> "Active in-app blink monitoring."
     StopReason.NOT_STARTED -> "Monitoring has not been started."
     StopReason.USER_STOPPED -> "Stopped by user. Press Start Monitoring to resume."
     StopReason.SCREEN_OFF -> "Stopped while screen is off or locked."
     StopReason.BATTERY_SAVER -> "Stopped because Battery Saver is enabled."
-    StopReason.CAMERA_PERMISSION_MISSING -> "Camera permission not yet wired (M2) or revoked."
+    StopReason.CAMERA_PERMISSION_MISSING -> "Camera permission is required for blink monitoring."
     StopReason.MANUAL_MODE_REQUIRES_START -> "Manual mode active. Press Start Monitoring to begin."
+    StopReason.APP_IN_BACKGROUND -> "Stopped while Luma is in the background (M2 in-app mode)."
+}
+
+private fun formatCameraStatus(status: CameraStatus): String = when (status) {
+    CameraStatus.STOPPED -> "Stopped"
+    CameraStatus.STARTING -> "Starting"
+    CameraStatus.ACTIVE -> "Active"
+    CameraStatus.UNAVAILABLE -> "Unavailable"
+    CameraStatus.ERROR -> "Error"
 }

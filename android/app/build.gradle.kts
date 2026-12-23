@@ -36,9 +36,31 @@ android {
         compose = true
     }
 
+    sourceSets {
+        getByName("main") {
+            assets.directories.add("../../models")
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+}
+
+val verifyFaceLandmarkerModel = tasks.register("verifyFaceLandmarkerModel") {
+    val modelFile = layout.projectDirectory.file("../../models/face_landmarker.task").asFile
+    doLast {
+        if (!modelFile.isFile || modelFile.length() == 0L) {
+            throw GradleException(
+                "Missing MediaPipe Face Landmarker model at ${modelFile.absolutePath}. " +
+                    "Expected shared repository asset models/face_landmarker.task.",
+            )
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(verifyFaceLandmarkerModel)
 }
 
 dependencies {
@@ -46,7 +68,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.mediapipe.tasks.vision)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)

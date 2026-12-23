@@ -18,6 +18,7 @@ class MonitoringPolicyEngineTest {
         cameraPermissionGranted: Boolean = true,
         userExplicitlyStopped: Boolean = false,
         manualSessionActive: Boolean = false,
+        appInForeground: Boolean = true,
     ) = MonitoringInputs(
         monitoringMode = monitoringMode,
         batterySaverPolicy = batterySaverPolicy,
@@ -26,6 +27,7 @@ class MonitoringPolicyEngineTest {
         cameraPermissionGranted = cameraPermissionGranted,
         userExplicitlyStopped = userExplicitlyStopped,
         manualSessionActive = manualSessionActive,
+        appInForeground = appInForeground,
     )
 
     @Test
@@ -132,5 +134,17 @@ class MonitoringPolicyEngineTest {
         )
         assertEquals(MonitoringStatus.STOPPED, decision.status)
         assertEquals(StopReason.BATTERY_SAVER, decision.stopReason)
+    }
+
+    @Test
+    fun backgroundStateStopsMonitoringInM2() {
+        val decision = MonitoringPolicyEngine.evaluate(
+            baseInputs(
+                monitoringMode = MonitoringMode.CONTINUOUS,
+                appInForeground = false,
+            ),
+        )
+        assertEquals(MonitoringStatus.STOPPED, decision.status)
+        assertEquals(StopReason.APP_IN_BACKGROUND, decision.stopReason)
     }
 }

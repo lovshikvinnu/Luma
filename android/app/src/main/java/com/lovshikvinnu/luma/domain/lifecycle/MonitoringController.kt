@@ -114,6 +114,16 @@ class MonitoringController(
         }
     }
 
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        updateInputs { current ->
+            current.copy(
+                appInForeground = inForeground,
+                // M2 is limited to in-app monitoring; Manual mode requires explicit Start on return.
+                manualSessionActive = if (!inForeground) false else current.manualSessionActive,
+            )
+        }
+    }
+
     private fun updateInputs(transform: (MonitoringInputs) -> MonitoringInputs) {
         val nextInputs = transform(_state.value.inputs)
         _state.value = evaluateState(nextInputs)

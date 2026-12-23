@@ -43,6 +43,10 @@ object MonitoringPolicyEngine {
             return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.USER_STOPPED)
         }
 
+        if (!inputs.appInForeground) {
+            return MonitoringDecision(MonitoringStatus.STOPPED, StopReason.APP_IN_BACKGROUND)
+        }
+
         return when (inputs.monitoringMode) {
             MonitoringMode.CONTINUOUS -> {
                 MonitoringDecision(MonitoringStatus.MONITORING, StopReason.NONE)
