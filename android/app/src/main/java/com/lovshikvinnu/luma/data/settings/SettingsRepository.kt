@@ -37,19 +37,20 @@ class DataStoreSettingsRepository(
 
     override val settings: Flow<LumaSettings> = dataStore.data.map { prefs ->
         val rawAccumulated = prefs[KEY_SCREEN_BREAK_ACCUMULATED_S] ?: 0.0
+        val screenBreakEnabled = prefs[KEY_SCREEN_BREAK_ENABLED]
+            ?: ReminderSettingsConfig.DEFAULT_SCREEN_BREAK_ENABLED
         LumaSettings(
             monitoringMode = parseMonitoringMode(prefs[KEY_MONITORING_MODE]),
             batterySaverPolicy = parseBatterySaverPolicy(prefs[KEY_BATTERY_SAVER_POLICY]),
             userExplicitlyStopped = prefs[KEY_USER_EXPLICITLY_STOPPED] ?: false,
-            screenBreakAccumulatedS = if (rawAccumulated.isFinite() && rawAccumulated >= 0.0) {
+            screenBreakAccumulatedS = if (screenBreakEnabled && rawAccumulated.isFinite() && rawAccumulated >= 0.0) {
                 rawAccumulated
             } else {
                 0.0
             },
             blinkThresholdSeconds = parseBlinkThresholdSeconds(prefs[KEY_BLINK_THRESHOLD_S]),
             blinkCooldownSeconds = parseBlinkCooldownSeconds(prefs[KEY_BLINK_COOLDOWN_S]),
-            screenBreakEnabled = prefs[KEY_SCREEN_BREAK_ENABLED]
-                ?: ReminderSettingsConfig.DEFAULT_SCREEN_BREAK_ENABLED,
+            screenBreakEnabled = screenBreakEnabled,
         )
     }
 
@@ -74,7 +75,9 @@ class DataStoreSettingsRepository(
     override suspend fun setScreenBreakAccumulatedS(seconds: Double) {
         val safeSeconds = if (seconds.isFinite() && seconds >= 0.0) seconds else 0.0
         dataStore.edit { prefs ->
-            prefs[KEY_SCREEN_BREAK_ACCUMULATED_S] = safeSeconds
+            val enabled = prefs[KEY_SCREEN_BREAK_ENABLED]
+                ?: ReminderSettingsConfig.DEFAULT_SCREEN_BREAK_ENABLED
+            prefs[KEY_SCREEN_BREAK_ACCUMULATED_S] = if (enabled) safeSeconds else 0.0
         }
     }
 
@@ -100,7 +103,12 @@ class DataStoreSettingsRepository(
 
     override suspend fun setScreenBreakEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
+            val previouslyEnabled = prefs[KEY_SCREEN_BREAK_ENABLED]
+                ?: ReminderSettingsConfig.DEFAULT_SCREEN_BREAK_ENABLED
             prefs[KEY_SCREEN_BREAK_ENABLED] = enabled
+            if (!enabled || !previouslyEnabled) {
+                prefs[KEY_SCREEN_BREAK_ACCUMULATED_S] = 0.0
+            }
         }
     }
 

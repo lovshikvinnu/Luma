@@ -406,4 +406,59 @@ class ReminderNotificationCoordinatorTest {
         assertFalse(coordinator.uiState.value.screenBreakEnabled)
         assertEquals(0.0, coordinator.uiState.value.accumulatedScreenBreakS, 1e-9)
     }
+
+    @Test
+    fun immediateProcessDeathBeforeAsyncCoordinatorPersistDoesNotRestoreStaleProgressOnRecreation() {
+        val notifier = FakeNotifier(permissionGranted = true)
+        // Simulate on-disk state where accumulated 850s was saved prior to disable, then process
+        // died BEFORE LumaApplication's async onPersistScreenBreakAccumulated(0.0) executed.
+        var asyncClearDroppedByProcessDeath = false
+
+        val coordinator1 = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(enabled = true, intervalSeconds = 1200.0),
+            notifier = notifier,
+            onPersistScreenBreakAccumulated = { seconds ->
+                if (seconds == 0.0) {
+                    asyncClearDroppedByProcessDeath = true
+                }
+            },
+        )
+        coordinator1.startSession(restoredAccumulatedS = 850.0, nowS = 0.0)
+        coordinator1.startScreenBreakTracking(nowS = 0.0)
+        coordinator1.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = false,
+            nowS = 5.0,
+        )
+        assertTrue(asyncClearDroppedByProcessDeath)
+
+        // Recreate coordinator in new process: DataStore has screenBreakEnabled = false (and atomic 0.0).
+        // Even if a stale 850.0 value were supplied at startup while disabled, re-enabling still begins at 0.0.
+        val coordinator2 = ReminderNotificationCoordinator(
+            reminderEngine = ReminderEngine(),
+            screenBreakTracker = ScreenBreakTracker(enabled = true, intervalSeconds = 1200.0),
+            notifier = notifier,
+        )
+        coordinator2.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = false,
+            nowS = 100.0,
+        )
+        coordinator2.startSession(restoredAccumulatedS = 850.0, nowS = 100.0)
+        coordinator2.applySettings(
+            blinkThresholdSeconds = 15,
+            blinkCooldownSeconds = 30,
+            screenBreakEnabled = true,
+            nowS = 105.0,
+        )
+        coordinator2.startScreenBreakTracking(nowS = 105.0)
+
+        assertEquals(0.0, coordinator2.uiState.value.accumulatedScreenBreakS, 1e-9)
+        assertNull(coordinator2.checkpointScreenBreak(nowS = 1304.0))
+        val triggered = coordinator2.checkpointScreenBreak(nowS = 1305.0)
+        assertEquals(1200.0, triggered?.accumulatedActiveS ?: -1.0, 1e-9)
+    }
 }
