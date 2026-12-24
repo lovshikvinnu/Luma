@@ -93,6 +93,8 @@ Standalone Windows archive — no Python installation required.
 3. Extract the ZIP folder to a permanent directory (for example, `C:\Apps\Luma`) and double-click **`Luma.exe`**.
 4. Right-click the **Windows system tray icon** and choose **Exit Luma** when you want to stop monitoring completely and release the webcam.
 
+> **Troubleshooting — Windows SmartScreen:** Because `Luma.exe` is currently unsigned (distributed without a trusted code-signing certificate), Windows may show a **"Windows protected your PC"** warning on first launch. This does not mean the file is unsafe. See **[Windows SmartScreen Warning](docs/INSTALLATION.md#windows-smartscreen-warning)** for step-by-step instructions to verify the release and click **More info → Run anyway**.
+
 *(See [User Manual](docs/USER_MANUAL.md) and [Installation Guide](docs/INSTALLATION.md) for Windows setup and shortcuts.)*
 
 ### Android (`v1.0.0` — Direct APK)

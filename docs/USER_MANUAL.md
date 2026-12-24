@@ -17,6 +17,7 @@ Welcome to **Luma**, a quiet Windows desktop companion that monitors blinking lo
 ### Launching `Luma.exe`
 
 1. Open the extracted `Luma` folder and double-click **`Luma.exe`**.
+   - If Windows displays a **"Windows protected your PC"** SmartScreen warning because `Luma.exe` is currently unsigned, see **[Windows SmartScreen Warning](INSTALLATION.md#windows-smartscreen-warning)** for step-by-step launch instructions.
 2. On first launch:
    - Luma opens its main dashboard in the **Idle** state (monitoring is not started automatically unless you enable it in **Preferences**).
    - Luma creates a personal settings folder at `%LOCALAPPDATA%\Luma` containing `config.json` and `logs\luma.log`.
