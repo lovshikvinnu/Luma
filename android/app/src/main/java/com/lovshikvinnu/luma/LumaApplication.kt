@@ -12,6 +12,7 @@ import com.lovshikvinnu.luma.domain.reminder.ReminderEngine
 import com.lovshikvinnu.luma.domain.reminder.ReminderNotificationCoordinator
 import com.lovshikvinnu.luma.domain.reminder.ScreenBreakTracker
 import com.lovshikvinnu.luma.domain.vision.VisionStateStore
+import com.lovshikvinnu.luma.platform.diagnostics.LumaDiagnostics
 import com.lovshikvinnu.luma.platform.notifications.LumaNotificationHelper
 import com.lovshikvinnu.luma.platform.power.PowerStateController
 import com.lovshikvinnu.luma.platform.screen.ScreenStateController
@@ -53,6 +54,8 @@ class LumaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LumaDiagnostics.init(this)
+        LumaDiagnostics.i("LumaApp", "onCreate")
         settingsRepository = DataStoreSettingsRepository(this)
         monitoringController = MonitoringController()
         powerStateController = PowerStateController(this)
@@ -73,6 +76,7 @@ class LumaApplication : Application() {
                     }
                 }
             },
+            debugLog = { message -> LumaDiagnostics.d("LumaReminder", message) },
         )
 
         serviceCoordinator = MonitoringServiceCoordinator(
@@ -91,10 +95,12 @@ class LumaApplication : Application() {
         processLifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
+                    LumaDiagnostics.d("LumaApp", "ProcessLifecycle ON_START")
                     monitoringController.onAppForegroundChanged(true)
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    LumaDiagnostics.d("LumaApp", "ProcessLifecycle ON_STOP")
                     monitoringController.onAppForegroundChanged(false)
                 }
             },
@@ -102,14 +108,31 @@ class LumaApplication : Application() {
 
         appScope.launch {
             val initialSettings = settingsRepository.settings.first()
-            currentScreenBreakAccumulatedS = initialSettings.screenBreakAccumulatedS
+            val nowS = android.os.SystemClock.elapsedRealtime() / 1000.0
+            currentScreenBreakAccumulatedS = if (initialSettings.screenBreakEnabled) {
+                initialSettings.screenBreakAccumulatedS
+            } else {
+                0.0
+            }
+            reminderCoordinator.applySettings(
+                blinkThresholdSeconds = initialSettings.blinkThresholdSeconds,
+                blinkCooldownSeconds = initialSettings.blinkCooldownSeconds,
+                screenBreakEnabled = initialSettings.screenBreakEnabled,
+                nowS = nowS,
+            )
             reminderCoordinator.startSession(
-                restoredAccumulatedS = initialSettings.screenBreakAccumulatedS,
-                nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+                restoredAccumulatedS = currentScreenBreakAccumulatedS,
+                nowS = nowS,
             )
             monitoringController.restoreSettings(initialSettings)
             monitoringController.onAppLaunched()
             settingsRepository.settings.drop(1).collect { updated ->
+                reminderCoordinator.applySettings(
+                    blinkThresholdSeconds = updated.blinkThresholdSeconds,
+                    blinkCooldownSeconds = updated.blinkCooldownSeconds,
+                    screenBreakEnabled = updated.screenBreakEnabled,
+                    nowS = android.os.SystemClock.elapsedRealtime() / 1000.0,
+                )
                 monitoringController.onSettingsChanged(updated)
             }
         }
@@ -134,6 +157,7 @@ class LumaApplication : Application() {
     }
 
     fun onUserStoppedFromNotification() {
+        LumaDiagnostics.i("LumaApp", "User stopped monitoring from notification")
         monitoringController.onStopRequested()
         appScope.launch {
             withContext(NonCancellable) {

@@ -1,8 +1,8 @@
 package com.lovshikvinnu.luma.platform.camera
 
 import android.content.Context
-import android.graphics.Bitmap
-import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.ByteBufferImageBuilder
+import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -11,9 +11,11 @@ import com.lovshikvinnu.luma.domain.vision.EyeAspectRatio
 import com.lovshikvinnu.luma.domain.vision.EyeLandmarks
 import com.lovshikvinnu.luma.domain.vision.FaceDetectionConfig
 import com.lovshikvinnu.luma.domain.vision.Point2D
+import java.nio.ByteBuffer
 
 /**
  * Thin Android wrapper around MediaPipe FaceLandmarker in VIDEO mode.
+ * Uses ByteBufferImageBuilder so no Android Bitmaps are allocated or recycled per frame.
  */
 class FaceLandmarkerRunner(
     private val context: Context,
@@ -46,12 +48,21 @@ class FaceLandmarkerRunner(
     }
 
     fun detectEyes(
-        bitmap: Bitmap,
+        rgbaBuffer: ByteBuffer,
+        width: Int,
+        height: Int,
         rotationDegrees: Int,
         timestampMs: Long,
     ): EyeLandmarks? {
         val activeLandmarker = landmarker
             ?: error("FaceLandmarkerRunner must be opened before calling detectEyes")
+
+        require(rgbaBuffer.isDirect) { "RGBA buffer must be a direct ByteBuffer" }
+        val expectedCapacity = width * height * 4
+        require(rgbaBuffer.capacity() == expectedCapacity) {
+            "RGBA buffer capacity ${rgbaBuffer.capacity()} does not match expected $expectedCapacity"
+        }
+        rgbaBuffer.rewind()
 
         val monotonicTs = if (timestampMs <= lastTimestampMs) {
             lastTimestampMs + 1L
@@ -64,7 +75,13 @@ class FaceLandmarkerRunner(
             .setRotationDegrees(rotationDegrees)
             .build()
 
-        val mpImage = BitmapImageBuilder(bitmap).build()
+        val mpImage = ByteBufferImageBuilder(
+            rgbaBuffer,
+            width,
+            height,
+            MPImage.IMAGE_FORMAT_RGBA,
+        ).build()
+
         val result = try {
             activeLandmarker.detectForVideo(mpImage, imageOptions, monotonicTs)
         } finally {
@@ -78,8 +95,8 @@ class FaceLandmarkerRunner(
 
         return EyeAspectRatio.extractEyeLandmarks(
             normalizedLandmarks = points,
-            rawFrameWidth = bitmap.width,
-            rawFrameHeight = bitmap.height,
+            rawFrameWidth = width,
+            rawFrameHeight = height,
             rotationDegrees = rotationDegrees,
         )
     }

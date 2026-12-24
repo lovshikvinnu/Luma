@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import com.lovshikvinnu.luma.platform.diagnostics.LumaDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,10 +31,21 @@ class ScreenStateController(private val context: Context) {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> _isScreenActiveAndUnlocked.value = false
+                Intent.ACTION_SCREEN_OFF -> {
+                    _isScreenActiveAndUnlocked.value = false
+                    LumaDiagnostics.i("LumaScreen", "Broadcast ACTION_SCREEN_OFF -> active=false")
+                }
+
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT,
-                -> _isScreenActiveAndUnlocked.value = readCurrentState()
+                -> {
+                    val active = readCurrentState()
+                    _isScreenActiveAndUnlocked.value = active
+                    LumaDiagnostics.i(
+                        "LumaScreen",
+                        "Broadcast ${intent.action} -> active=$active",
+                    )
+                }
             }
         }
     }
@@ -46,13 +58,16 @@ class ScreenStateController(private val context: Context) {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
+        // SystemUI dispatches ACTION_USER_PRESENT from UID 10039, so Android 13+ requires
+        // RECEIVER_EXPORTED even though the filter is restricted to system-originated screen actions.
         ContextCompat.registerReceiver(
             context,
             receiver,
             filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
         registered = true
+        LumaDiagnostics.d("LumaScreen", "Receiver registered active=${_isScreenActiveAndUnlocked.value}")
     }
 
     fun stop() {

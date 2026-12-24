@@ -9,6 +9,7 @@ import com.lovshikvinnu.luma.domain.model.BatterySaverPolicy
 import com.lovshikvinnu.luma.domain.model.LumaSettings
 import com.lovshikvinnu.luma.domain.model.MonitoringMode
 import com.lovshikvinnu.luma.domain.model.MonitoringState
+import com.lovshikvinnu.luma.domain.model.ReminderSettingsConfig
 import com.lovshikvinnu.luma.domain.reminder.ReminderUiState
 import com.lovshikvinnu.luma.domain.vision.VisionSnapshot
 import kotlinx.coroutines.NonCancellable
@@ -42,6 +43,28 @@ class LumaViewModel(
     fun setBatterySaverPolicy(policy: BatterySaverPolicy) {
         viewModelScope.launch {
             settingsRepository.setBatterySaverPolicy(policy)
+        }
+    }
+
+    fun setBlinkThresholdSeconds(seconds: Int): Boolean {
+        if (!ReminderSettingsConfig.isValidBlinkThreshold(seconds)) return false
+        viewModelScope.launch {
+            settingsRepository.setBlinkThresholdSeconds(seconds)
+        }
+        return true
+    }
+
+    fun setBlinkCooldownSeconds(seconds: Int): Boolean {
+        if (!ReminderSettingsConfig.isValidBlinkCooldown(seconds)) return false
+        viewModelScope.launch {
+            settingsRepository.setBlinkCooldownSeconds(seconds)
+        }
+        return true
+    }
+
+    fun setScreenBreakEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setScreenBreakEnabled(enabled)
         }
     }
 

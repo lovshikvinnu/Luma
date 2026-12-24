@@ -35,6 +35,10 @@ class ScreenBreakTracker(
     private var lastTickTs: Double? = null
 
     fun restoreAccumulated(accumulatedS: Double) {
+        if (!enabled) {
+            accumulatedActiveS = 0.0
+            return
+        }
         val clamped = accumulatedS.coerceIn(0.0, intervalSeconds)
         accumulatedActiveS = clamped
     }

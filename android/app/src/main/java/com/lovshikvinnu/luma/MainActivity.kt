@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -74,6 +75,9 @@ class MainActivity : ComponentActivity() {
                     notificationPermissionDenied = notificationPermissionDenied,
                     onSelectMode = viewModel::setMonitoringMode,
                     onSelectBatterySaverPolicy = viewModel::setBatterySaverPolicy,
+                    onSelectBlinkThresholdSeconds = viewModel::setBlinkThresholdSeconds,
+                    onSelectBlinkCooldownSeconds = viewModel::setBlinkCooldownSeconds,
+                    onToggleScreenBreakEnabled = viewModel::setScreenBreakEnabled,
                     onStart = ::handleStartRequested,
                     onStop = viewModel::onStopClicked,
                     onGrantCameraPermission = ::requestCameraPermission,
@@ -99,7 +103,7 @@ class MainActivity : ComponentActivity() {
         if (hasPostNotificationsPermission()) {
             notificationPermissionDenied = false
         }
-        app.reminderCoordinator.refreshNotificationPermissionState()
+        app.reminderCoordinator.refreshUiState(SystemClock.elapsedRealtime() / 1000.0)
     }
 
     private fun handleStartRequested() {
