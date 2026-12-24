@@ -13,6 +13,23 @@ Luma has two platform releases on GitHub: **Luma Windows v1.0.0** (`v1.0.0`) and
    - Keep `Luma.exe` and the `_internal\` folder together in the same directory.
 4. Double-click **`Luma.exe`** to launch Luma without a terminal window.
 
+### Windows SmartScreen Warning
+
+Luma is currently distributed **without a trusted Windows code-signing certificate** (the executable is unsigned). When launching an unsigned app for the first time, Windows may display a **"Windows protected your PC"** Microsoft Defender SmartScreen warning because Windows does not yet recognize its publisher reputation.
+
+A SmartScreen warning does **not** automatically mean an application is malicious. Exact prompts and wording can vary depending on your Windows version and system settings.
+
+To launch Luma safely:
+
+1. Download Luma exclusively from the official **[GitHub Releases](https://github.com/lovshikvinnu/Luma/releases)** page (and optionally verify the `.sha256` checksum shown above).
+2. Extract the downloaded ZIP archive to a folder on your PC.
+3. Open the extracted **`Luma`** folder and double-click **`Luma.exe`**.
+4. If Windows displays a SmartScreen warning:
+   - Click **More info**.
+   - Verify that you are launching **`Luma.exe`** from the official Luma release.
+   - Click **Run anyway** if you trust the download.
+5. If Windows subsequently displays a **User Account Control** prompt, verify the application name before approving it.
+
 ### Optional Desktop & Start Menu Shortcuts
 
 If you extracted Luma to a folder and want shortcuts, right-click `Luma.exe` → **Send to → Desktop (create shortcut)**, or pin it to Start. If building from this repository, run:
