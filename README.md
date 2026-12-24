@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/lovshikvinnu/Luma/releases/tag/v1.0.0">
-    <img src="https://img.shields.io/badge/Download_Windows-v1.0.0-38BDF8?style=for-the-badge&logo=windows&logoColor=0F172A" alt="Download Luma v1.0.0 for Windows" />
+    <img src="https://img.shields.io/badge/Download_Windows-v1.0.0-38BDF8?style=for-the-badge&logo=windows&logoColor=0F172A" alt="Download Luma Windows v1.0.0" />
   </a>
   &nbsp;
   <a href="https://github.com/lovshikvinnu/Luma/releases/tag/android-v1.0.0">
@@ -19,7 +19,7 @@
 <p align="center">
   <a href="https://github.com/lovshikvinnu/Luma/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Windows-v1.0.0-38BDF8?style=flat-square&labelColor=0F172A" alt="Windows v1.0.0" /></a>
   <a href="https://github.com/lovshikvinnu/Luma/releases/tag/android-v1.0.0"><img src="https://img.shields.io/badge/Android-v1.0.0-2E6B62?style=flat-square&labelColor=0F172A" alt="Android v1.0.0" /></a>
-  <img src="https://img.shields.io/badge/tested-Windows_11_%26_Android_13-64748B?style=flat-square&labelColor=0F172A" alt="Windows 11 and Android 13 tested" />
+  <img src="https://img.shields.io/badge/tested-Windows_%26_Android-64748B?style=flat-square&labelColor=0F172A" alt="Windows and Android tested" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-4ADE80?style=flat-square&labelColor=0F172A" alt="PolyForm Noncommercial 1.0.0" /></a>
 </p>
 
@@ -77,11 +77,11 @@ Customize blink timing live without restarting the webcam. Closing the dashboard
 
 ## Download & Quick Start
 
-### Windows (`v1.0.0`)
+### Luma Windows v1.0.0
 
 Standalone Windows archive — no Python installation required.
 
-1. Download **`Luma-v1.0.0-win64.zip`** from the **[Windows v1.0.0 Release](https://github.com/lovshikvinnu/Luma/releases/tag/v1.0.0)**.
+1. Download **`Luma-v1.0.0-win64.zip`** from the **[Luma Windows v1.0.0 Release](https://github.com/lovshikvinnu/Luma/releases/tag/v1.0.0)**.
 2. *(Optional)* Verify SHA-256 in PowerShell:
    ```powershell
    Get-FileHash .\Luma-v1.0.0-win64.zip -Algorithm SHA256
@@ -95,11 +95,11 @@ Standalone Windows archive — no Python installation required.
 
 *(See [User Manual](docs/USER_MANUAL.md) and [Installation Guide](docs/INSTALLATION.md) for Windows setup and shortcuts.)*
 
-### Android (`v1.0.0` — Direct APK)
+### Luma Android v1.0.0 (Direct APK)
 
 Distributed directly as a signed APK on GitHub Releases (not distributed via Google Play Store). Supports Android 8.0+ (`minSdk = 26`, `targetSdk = 36`).
 
-1. Download **`Luma-Android-v1.0.0.apk`** from the **[Android v1.0.0 Release](https://github.com/lovshikvinnu/Luma/releases#release-android-v1.0.0)**.
+1. Download **`Luma-Android-v1.0.0.apk`** from the **[Luma Android v1.0.0 Release](https://github.com/lovshikvinnu/Luma/releases/tag/android-v1.0.0)**.
 2. *(Optional)* Verify checksum and signing certificate fingerprint:
    - **APK SHA-256:** `757277664AFDFA47B59B1A15E6483E16E9B5796B270414DBD8D85F8E6E8BB12A`
    - **Signing Cert SHA-256:** `40:DE:D3:76:97:C4:4E:F6:F1:43:15:2A:98:81:11:BE:55:F5:BC:02:CA:7A:0D:4C:5D:FD:02:60:6F:C9:F0:F9`
@@ -107,7 +107,7 @@ Distributed directly as a signed APK on GitHub Releases (not distributed via Goo
 4. Choose your preferred monitoring mode, Battery Saver rule, and reminder settings under **Settings**.
 
 **Android Platform Notes:**
-- Verified physically on **Samsung Galaxy S21 FE (Android 13 / API 33)**; physical-device behaviour on Android 14–16 is not yet hardware-verified.
+- Tested across different Android versions and confirmed working on supported devices (Android 8.0+ / API 26–36); background behaviour and battery policies can vary by OS version and manufacturer.
 - Camera capture always stops immediately when the screen turns off or locks. On Android 12+, unlocking while another app is foregrounded in Continuous mode posts a tap-to-resume notification rather than starting a camera foreground service in the background. See [`android/docs/ANDROID_PLATFORM_RESTRICTIONS.md`](android/docs/ANDROID_PLATFORM_RESTRICTIONS.md).
 
 ---

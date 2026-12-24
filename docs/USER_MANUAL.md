@@ -1,7 +1,9 @@
 # Luma User Manual
 
-Welcome to **Luma**, a quiet Windows desktop companion that monitors blinking locally using your webcam and reminds you gently when you haven't blinked for a while or after 20 minutes of active screen time.
+Welcome to **Luma**, a quiet screen-wellness companion that monitors blinking locally using your camera and reminds you gently when you haven't blinked for a while or after 20 minutes of active screen time.
 
+> This manual covers **Luma Windows v1.0.0** desktop usage. For **Luma Android v1.0.0**, see the [README Android Quick Start](../README.md#luma-android-v100-direct-apk) and [`android/docs/ANDROID_PLATFORM_RESTRICTIONS.md`](../android/docs/ANDROID_PLATFORM_RESTRICTIONS.md).
+>
 > **Disclaimer:** Luma is a personal screen-wellness utility. It is not a medical device and does not diagnose, treat, or prevent eye conditions.
 
 ---
@@ -10,7 +12,7 @@ Welcome to **Luma**, a quiet Windows desktop companion that monitors blinking lo
 
 ### Downloading and Extracting Luma
 
-1. Download **`Luma-v1.0.0-win64.zip`** from the GitHub Releases page.
+1. Download **`Luma-v1.0.0-win64.zip`** from the **[Luma Windows v1.0.0 Release](https://github.com/lovshikvinnu/Luma/releases/tag/v1.0.0)**.
 2. Right-click the ZIP file and select **Extract All...** to place the `Luma` folder somewhere permanent (such as `C:\Apps\Luma` or `Documents\Luma`).
    - Do **not** run `Luma.exe` directly from inside the unextracted ZIP preview.
 
